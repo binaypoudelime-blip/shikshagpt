@@ -490,6 +490,15 @@ class _ChatScreenState extends State<ChatScreen> {
                       widget.onSidebarToggled(false);
                       widget.setCurrentScreen(ScreenType.settings);
                     },
+                    onQuizGeneratorPressed: () {
+                      widget.onSidebarToggled(false);
+                      widget.setCurrentScreen(ScreenType.quizGenerator);
+                    },
+                    onFlashCardPressed: () {
+                      widget.onSidebarToggled(false);
+                      widget.setCurrentScreen(ScreenType.flashcard);
+                    },
+                    
                     userProfile: widget.userProfile,
                     // Use the filtered list here
                     fetchedChatHistory: chatState.filteredChatHistory,
@@ -897,7 +906,7 @@ class _InputContainerState extends State<_InputContainer> {
     final bool isInputEmpty = widget.messageController.text.trim().isEmpty;
 
     return Container(
-      padding: const EdgeInsets.only(left: 10, top: 10, right: 10, bottom: 30),
+      padding: const EdgeInsets.only(left: 10, top: 10, right: 10, bottom: 25),
       decoration: BoxDecoration(
         color: theme.colorScheme.secondary,
         borderRadius: const BorderRadius.only(
@@ -933,6 +942,8 @@ class _InputContainerState extends State<_InputContainer> {
                       FloatingActionButton(
                         onPressed: () {},
                         mini: true,
+                        elevation: 0, // 🔹 removes normal shadow
+                        highlightElevation: 0, // 🔹 removes pressed shadow
                         backgroundColor: theme.colorScheme.secondary,
                         child: Text('+',
                             style: theme.textTheme.headlineSmall
@@ -943,18 +954,28 @@ class _InputContainerState extends State<_InputContainer> {
                         onPressed: widget.onDeepResearchToggle,
                         style: ElevatedButton.styleFrom(
                           backgroundColor: widget.isDeepResearchActive
-                              ? theme.colorScheme.primary
-                              : theme.colorScheme.onPrimary,
+                              ? theme.colorScheme.primary.withAlpha(30)
+                              : theme.colorScheme.secondary,
                           shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(9999)),
+                              borderRadius: BorderRadius.circular(24),
+                              side: BorderSide(
+                                width: 1.4,
+                                color: widget.isDeepResearchActive
+                                    ? theme.colorScheme.primary.withAlpha(80)
+                                    : theme.colorScheme.onSecondary.withAlpha(70),
+                              ),
+                          ),
                           padding: const EdgeInsets.symmetric(
                               horizontal: 10, vertical: 7),
+                          elevation: 0, // 🔹 removes shadow
+                          visualDensity: VisualDensity.compact,
                         ),
                         child: Text(
                           'Deep Research',
                           style: TextStyle(
+                            fontSize: 12,
                             color: widget.isDeepResearchActive
-                                ? Colors.white
+                                ?theme.colorScheme.primary
                                 : theme.colorScheme.onSurface,
                           ),
                         ),
@@ -964,26 +985,32 @@ class _InputContainerState extends State<_InputContainer> {
                   Row(
                     children: [
                       // Mic button with logic to start/stop recording.
-                      FloatingActionButton(
+                      ElevatedButton(
                         onPressed: _onMicPressed,
-                        mini: true,
-                        backgroundColor: widget.isListening
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.secondary,
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: widget.isListening
+                              ? theme.colorScheme.primary
+                              : theme.colorScheme.onPrimary,
+                          shape: const CircleBorder(), // 🔹 makes it circular
+                          padding: const EdgeInsets.all(5), // 🔹 adjust size
+                          elevation: 0, // 🔹 removes shadow
+                        ),
                         child: widget.isListening
-                            ? const Icon(Icons.stop, color: Colors.white)
-                            : Icon(Icons.mic, color: theme.colorScheme.onSurface),
+                            ? const Icon(Icons.stop, color: Colors.white, size: 20)
+                            : Icon(Icons.mic, color: theme.colorScheme.onSurface, size: 20),
                       ),
-                      const SizedBox(width: 8),
+                      const SizedBox(width: 5),
                       // Send message button.
                       FloatingActionButton(
                         onPressed: isInputEmpty ? null : widget.onSendMessage,
                         mini: true,
+                        elevation: 0, // 🔹 removes normal shadow
+                        highlightElevation: 0, // 🔹 removes pressed shadow
                         backgroundColor: isInputEmpty
                             ? theme.colorScheme.primary.withOpacity(0.5)
                             : theme.colorScheme.primary,
                         child: Icon(Icons.arrow_upward,
-                            color: theme.colorScheme.secondary),
+                            color: theme.colorScheme.secondary,size: 20),
                       ),
                     ],
                   ),
@@ -1007,6 +1034,8 @@ class _Sidebar extends StatelessWidget {
   final Function(String) onSelectChat;
   final VoidCallback onStartNewChat;
   final VoidCallback onSettingsPressed;
+  final VoidCallback onQuizGeneratorPressed;
+  final VoidCallback onFlashCardPressed;
   final UserProfile userProfile;
   final List<ChatHistoryItem> fetchedChatHistory;
   final bool isLoadingHistory;
@@ -1020,6 +1049,8 @@ class _Sidebar extends StatelessWidget {
     required this.onSelectChat,
     required this.onStartNewChat,
     required this.onSettingsPressed,
+    required this.onQuizGeneratorPressed,
+    required this.onFlashCardPressed,
     required this.userProfile,
     required this.fetchedChatHistory,
     required this.isLoadingHistory,
@@ -1075,8 +1106,8 @@ class _Sidebar extends StatelessWidget {
                 children: [
                   _SidebarButton(icon: Icons.add,text: 'New Chat',onPressed: onStartNewChat,iconColor: theme.colorScheme.onSecondary,),
                   _SidebarButton(icon: Icons.file_present, text: 'Summarizer', onPressed: () {}, iconColor: const Color.fromARGB(207, 14, 169, 236)),
-                  _SidebarButton(icon: Icons.quiz, text: 'Quiz Generator', onPressed: () {}, iconColor: const Color.fromARGB(235, 7, 25, 223)),
-                  _SidebarButton(icon: Icons.file_copy, text: 'Flash Card', onPressed: () {}, iconColor: const Color.fromARGB(205, 235, 14, 135)),
+                  _SidebarButton(icon: Icons.quiz, text: 'Quiz Generator', onPressed: onQuizGeneratorPressed, iconColor: const Color.fromARGB(235, 7, 25, 223)),
+                  _SidebarButton(icon: Icons.file_copy, text: 'Flash Card', onPressed: onFlashCardPressed, iconColor: const Color.fromARGB(205, 235, 14, 135)),
                   const SizedBox(height: 6),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10.0),

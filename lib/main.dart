@@ -1,4 +1,3 @@
-//main.dart
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -6,11 +5,13 @@ import 'dart:convert';
 import 'package:fluttertoast/fluttertoast.dart';
 import 'package:shiksha_gpt/screens/login_screen.dart';
 import 'package:shiksha_gpt/screens/splash_screen.dart';
-import 'package:shiksha_gpt/screens/chat_screen.dart'; // New import
+import 'package:shiksha_gpt/screens/chat_screen.dart';
 import 'package:shiksha_gpt/screens/settings_screen.dart';
+import 'package:shiksha_gpt/screens/quiz_generator_screen.dart';
+import 'package:shiksha_gpt/screens/flashcard_screen.dart';
 
 // Define the possible screen types
-enum ScreenType { splash, login, chat, settings }
+enum ScreenType { splash, login, chat, settings, quizGenerator, flashcard }
 
 enum ThemeType { light, dark }
 
@@ -85,7 +86,7 @@ ThemeData lightThemeData = ThemeData(
     onSecondary: Color(0xFF4E4D4D),
     surface: Color.fromARGB(255, 247, 246, 246),
     onSurface: Color(0xFF151515),
-    
+    tertiary:  Color.fromARGB(223, 233, 236, 243),
   ),
 );
 
@@ -98,11 +99,10 @@ ThemeData darkThemeData = ThemeData(
     onSecondary: Color(0xFFE5E6E7),
     surface: Color.fromARGB(255, 21, 21, 21),
     onSurface: Color(0xFFF3F4F6),
-    
+    tertiary:  Color.fromARGB(255, 49, 49, 49),
   ),
 );
 
-// --- Main Application Widget ---
 // We now make the main function async to load theme preference before running the app.
 Future<void> main() async {
   // Ensure that the Flutter framework is initialized before reading preferences.
@@ -268,6 +268,26 @@ class _MyAppState extends State<MyApp> {
           onSignOut: _handleSignOut,
           accessToken: _accessToken,
         );
+      case ScreenType.quizGenerator:
+        if (_accessToken != null && _userProfile != null) {
+          return QuizGeneratorScreen(
+            onBack: () => setState(() => _currentScreen = ScreenType.chat),
+            accessToken: _accessToken!,
+            userProfile: _userProfile!,
+          );
+        } else {
+          return const SizedBox.shrink();
+        }
+        case ScreenType.flashcard:
+        if (_accessToken != null && _userProfile != null) {
+          return FlashcardScreen(
+            onBack: () => setState(() => _currentScreen = ScreenType.chat),
+            accessToken: _accessToken!,
+            userProfile: _userProfile!,
+          );
+        } else {
+          return const SizedBox.shrink();
+        }
       default:
         return const SizedBox.shrink();
     }
