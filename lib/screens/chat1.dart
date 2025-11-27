@@ -1,1285 +1,591 @@
 import 'package:flutter/material.dart';
-//import 'package:fluttertoast/fluttertoast.dart';
 import 'package:http/http.dart' as http;
 import 'package:shiksha_gpt/main.dart';
-import 'package:gpt_markdown/gpt_markdown.dart';
-import 'package:flutter/services.dart';
 import 'dart:convert';
+import 'dart:math';
 import 'dart:async';
 import 'package:provider/provider.dart';
-import 'dart:io';
-import 'package:path_provider/path_provider.dart';
-import 'package:record/record.dart';
+import 'package:flutter/services.dart'; // Added for HapticFeedback
+
+const String subjectsUrl = 'http://shiksha-gpt.com/api/subjects';
+const String topicsUrl = 'https://shiksha-gpt.com/api/subjects';
+const String generateQuizUrl = 'https://shiksha-gpt.com/api/generate/quiz';
 
 
-// --- Placeholder for API Kit's post function ---
-Future<http.Response> post(String url, Map<String, dynamic> body, String accessToken) async {
-  return http.post(
-    Uri.parse(url),
-    headers: <String, String>{
-      'Content-Type': 'application/json; charset=UTF-8',
-      'Authorization': 'Bearer $accessToken',
-    },
-    body: jsonEncode(body),
-  );
-}
+final List<Color> subjectColors = [
+  const Color.fromARGB(139, 240, 107, 67),
+  Colors.teal,
+  Colors.indigo,
+  Colors.deepPurple,
+  Colors.blue,
+  Colors.green,
+  Colors.pink,
+  Colors.cyan,
+];
 
-// --- Models and Enums ---
-class ChatHistoryItem {
+// Models
+class Subject {
   final String id;
-  final String title;
+  final String name;
+  final String slug;
 
-  ChatHistoryItem({required this.id, required this.title});
+  Subject({required this.id, required this.name, required this.slug});
 
-  factory ChatHistoryItem.fromJson(Map<String, dynamic> json) {
-    return ChatHistoryItem(
-      id: json['_id'],
-      title: json['title'],
+  // Factory constructor to handle the '_id' key from the API
+  factory Subject.fromJson(Map<String, dynamic> json) {
+    return Subject(
+      id: json['_id'] as String,
+      name: json['name'] as String,
+      slug: json['slug'] as String,
     );
   }
 }
 
-class Message {
+class Unit {
   final String id;
-  final String text;
-  final String sender;
+  final String name;
+  final String slug;
 
-  Message({required this.id, required this.text, required this.sender});
+  Unit({required this.id, required this.name, required this.slug});
+
+  // Factory constructor to handle the '_id' key from the API
+  factory Unit.fromJson(Map<String, dynamic> json) {
+    return Unit(
+      id: json['_id'] as String,
+      name: json['name'] as String,
+      slug: json['slug'] as String,
+    );
+  }
 }
 
-class ChatState with ChangeNotifier {
+class QuizQuestion {
+  final String question;
+  final List<String> options;
+  // The API returns the correct option as a string index, e.g., "0"
+  final String correctOptionIndex;
+
+  QuizQuestion({
+    required this.question,
+    required this.options,
+    required this.correctOptionIndex,
+  });
+
+  // Factory constructor to parse the quiz question from the API response
+  factory QuizQuestion.fromJson(Map<String, dynamic> json) {
+    return QuizQuestion(
+      question: json['question'] as String,
+      options: List<String>.from(json['options']),
+      correctOptionIndex: json['correct_option'] as String,
+    );
+  }
+}
+
+// Quiz State Management
+class QuizState with ChangeNotifier {
   final String accessToken;
-  final UserProfile userProfile;
+  final String userId;
 
-  ChatState({required this.accessToken, required this.userProfile}) {
-    _fetchChatHistory();
+  QuizState({required this.accessToken, required this.userId}) {
+    fetchSubjects();
   }
 
-  final TextEditingController _messageController = TextEditingController();
-  final ScrollController _scrollController = ScrollController();
+  // --- State Variables ---
+  List<Subject> _subjects = [];
+  bool _isLoadingSubjects = true;
+  String? _subjectsError;
 
-  String _newMessage = '';
-  List<Message> _messages = [];
-  String _searchQuery = '';
-  List<ChatHistoryItem> _allChatHistory = []; // Store the unfiltered list
-  bool _isLoadingHistory = true;
-  String? _errorFetchingHistory;
-  String? _selectedChatId;
-  bool _isLoadingMessages = false;
-  String? _errorFetchingMessages;
-  bool _isSendingMessage = false;
-  bool _isDeepResearchActive = false;
-  bool _isListening = false;
-  bool _isTranscribing = false;
-  bool _isSelectTextModalVisible = false;
-  String _selectedMessageText = '';
-  String? _copiedMessageId;
+  List<Unit> _units = [];
+  String? _selectedSubjectId;
+  String? _selectedSubjectName; // To be used in the final payload
+  String? _selectedSubjectSlug;
+  bool _isLoadingUnits = false;
+  String? _unitsError;
 
-  Timer? _copiedMessageTimer;
+  String? _selectedUnitId;
+  String? _selectedUnitName; // To be used in the final payload
+  int? _selectedQuestionCount;
 
-  TextEditingController get messageController => _messageController;
-  ScrollController get scrollController => _scrollController;
-  String get newMessage => _newMessage;
-  List<Message> get messages => _messages;
-  String get searchQuery => _searchQuery;
+  List<QuizQuestion> _questions = [];
+  int _currentQuestionIndex = 0;
+  String? _selectedAnswer; // This will hold the text of the selected option
+  bool _isAnswerSubmitted = false;
+  bool _isLoadingQuiz = false;
+  String? _quizError;
+  
+  // New State for Score and Completion
+  int _score = 0;
+  bool _isQuizFinished = false;
 
-  // This getter now returns the filtered list based on the search query
-  List<ChatHistoryItem> get filteredChatHistory {
-    if (_searchQuery.isEmpty) {
-      return _allChatHistory;
+  // --- Getters ---
+  List<Subject> get subjects => _subjects;
+  bool get isLoadingSubjects => _isLoadingSubjects;
+  String? get subjectsError => _subjectsError;
+
+  List<Unit> get units => _units;
+  String? get selectedSubjectId => _selectedSubjectId;
+  bool get isLoadingUnits => _isLoadingUnits;
+  String? get unitsError => _unitsError;
+
+  String? get selectedUnitId => _selectedUnitId;
+  int? get selectedQuestionCount => _selectedQuestionCount;
+
+  List<QuizQuestion> get questions => _questions;
+  int get currentQuestionIndex => _currentQuestionIndex;
+  QuizQuestion? get currentQuestion =>
+      _questions.isNotEmpty && _currentQuestionIndex < _questions.length
+          ? _questions[_currentQuestionIndex]
+          : null;
+  String? get selectedAnswer => _selectedAnswer;
+  bool get isAnswerSubmitted => _isAnswerSubmitted;
+  bool get isLoadingQuiz => _isLoadingQuiz;
+  String? get quizError => _quizError;
+  
+  // New Getters
+  int get score => _score;
+  bool get isQuizFinished => _isQuizFinished;
+
+  // --- Actions ---
+  void selectSubject(String id, String name, String slug) {
+    _selectedSubjectId = id;
+    _selectedSubjectName = name;
+    _selectedSubjectSlug = slug;
+    _selectedUnitId = null;
+    _selectedUnitName = null;
+    _questions = [];
+    _currentQuestionIndex = 0;
+    _score = 0; // Reset score on new subject selection
+    _isQuizFinished = false; // Reset finish status
+    notifyListeners();
+    fetchUnits(id);
+  }
+
+  void selectUnit(String id, String name) {
+    _selectedUnitId = id;
+    _selectedUnitName = name;
+    notifyListeners();
+  }
+
+  void selectQuestionCount(int count) {
+    _selectedQuestionCount = count;
+    notifyListeners();
+  }
+
+  void selectAnswer(String answer) {
+    _selectedAnswer = answer;
+    notifyListeners();
+  }
+
+  void submitAnswer() {
+    if (_selectedAnswer != null && !_isAnswerSubmitted) {
+      final currentQ = currentQuestion!;
+      final int correctIndex = int.tryParse(currentQ.correctOptionIndex) ?? -1;
+      final String correctOption = correctIndex >= 0 && correctIndex < currentQ.options.length ? currentQ.options[correctIndex] : '';
+
+      // Score Calculation
+      if (_selectedAnswer == correctOption) {
+        _score++;
+      }
+      
+      _isAnswerSubmitted = true;
+      notifyListeners();
+    }
+  }
+
+  void nextQuestion() {
+    if (_currentQuestionIndex < _questions.length - 1) {
+      _currentQuestionIndex++;
+      _selectedAnswer = null;
+      _isAnswerSubmitted = false;
+      notifyListeners();
     } else {
-      return _allChatHistory.where((chat) {
-        return chat.title.toLowerCase().contains(_searchQuery.toLowerCase());
-      }).toList();
+      // Quiz finished logic
+      _isQuizFinished = true;
+      HapticFeedback.heavyImpact(); // Achievement/Completion feedback
+      notifyListeners();
     }
   }
 
-  bool get isLoadingHistory => _isLoadingHistory;
-  String? get errorFetchingHistory => _errorFetchingHistory;
-  String? get selectedChatId => _selectedChatId;
-  bool get isLoadingMessages => _isLoadingMessages;
-  bool get isSendingMessage => _isSendingMessage;
-  String? get errorFetchingMessages => _errorFetchingMessages;
-  bool get isDeepResearchActive => _isDeepResearchActive;
-  bool get isListening => _isListening;
-  bool get isTranscribing => _isTranscribing;
-  bool get isSelectTextModalVisible => _isSelectTextModalVisible;
-  String get selectedMessageText => _selectedMessageText;
-  String? get copiedMessageId => _copiedMessageId;
-
-  void updateNewMessage(String text) {
-    _newMessage = text;
+  void goBackToSubjectSelection() {
+    _selectedSubjectId = null;
+    _selectedSubjectName = null;
+    _selectedSubjectSlug = null;
+    _selectedUnitId = null;
+    _selectedUnitName = null;
+    _questions = [];
+    _currentQuestionIndex = 0;
+    _score = 0;
+    _isQuizFinished = false;
     notifyListeners();
   }
 
-  void updateSearchQuery(String query) {
-    _searchQuery = query;
+  void goBackToUnitSelection() {
+    _selectedUnitId = null;
+    _selectedUnitName = null;
+    _questions = [];
+    _currentQuestionIndex = 0;
+    _score = 0;
+    _isQuizFinished = false;
     notifyListeners();
   }
 
-  void toggleDeepResearch() {
-    _isDeepResearchActive = !_isDeepResearchActive;
-    notifyListeners();
-  }
-
-  void toggleIsListening(bool value) {
-    _isListening = value;
-    notifyListeners();
-  }
-
-  void toggleIsTranscribing(bool value) {
-    _isTranscribing = value;
-    notifyListeners();
-  }
-
-  void toggleIsSelectTextModalVisible(bool value) {
-    _isSelectTextModalVisible = value;
-    notifyListeners();
-  }
-
-  void setSelectedMessageText(String text) {
-    _selectedMessageText = text;
-    notifyListeners();
-  }
-
-  void setCopiedMessageId(String? id) {
-    _copiedMessageId = id;
-    notifyListeners();
-  }
-
-  String getUserInitials(String name) {
-    if (name.isEmpty) return 'GU';
-    final parts = name.trim().split(' ');
-    if (parts.length > 1) {
-      return (parts[0][0] + parts.last[0]).toUpperCase();
-    }
-    return parts[0][0].toUpperCase();
-  }
-
-  String getSelectedChatTitle() {
-    if (_selectedChatId != null) {
-      final chat = _allChatHistory.firstWhere(
-        (item) => item.id == _selectedChatId,
-        orElse: () => ChatHistoryItem(id: 'new', title: 'New chat'),
-      );
-      return chat.title;
-    }
-    return 'New chat';
-  }
-
-  Future<void> _fetchChatHistory() async {
-    if (accessToken.isEmpty || userProfile.id.isEmpty) {
-      _isLoadingHistory = false;
-      _errorFetchingHistory = 'User not authenticated or profile ID is missing.';
+  Future<void> fetchSubjects() async {
+    if (accessToken.isEmpty || userId.isEmpty) {
+      _isLoadingSubjects = false;
+      _subjectsError = 'User not authenticated or profile ID is missing.';
       notifyListeners();
       return;
     }
-
-    _isLoadingHistory = true;
-    _errorFetchingHistory = null;
+    _isLoadingSubjects = true;
+    _subjectsError = null;
     notifyListeners();
 
     try {
       final response = await http.get(
-        Uri.parse('https://shiksha-gpt.com/api/conversations/${userProfile.id}'),
-        headers: {'Authorization': 'Bearer $accessToken'},
+        Uri.parse(subjectsUrl),
+          headers: {'Authorization': 'Bearer $accessToken'},
       );
-
       if (response.statusCode == 200) {
         final List<dynamic> data = jsonDecode(response.body);
-        _allChatHistory = data.map((item) => ChatHistoryItem.fromJson(item)).toList();
+        _subjects = data.map((json) => Subject.fromJson(json)).toList();
       } else {
-        throw Exception('Failed to fetch chat history: ${response.statusCode}');
+        throw Exception('Failed to load subjects: ${response.statusCode}');
       }
     } catch (e) {
-      _errorFetchingHistory = e.toString();
+      _subjectsError = e.toString();
     } finally {
-      _isLoadingHistory = false;
+      _isLoadingSubjects = false;
       notifyListeners();
     }
   }
 
-  Future<void> _fetchChatMessages(String chatId) async {
-    if (accessToken.isEmpty) {
-      _errorFetchingMessages = 'Access token is missing.';
+  Future<void> fetchUnits(String subjectId) async {
+    _isLoadingUnits = true;
+    _unitsError = null;
+    notifyListeners();
+
+    try {
+      // Corrected URL to use 'topics' endpoint as per the API doc
+      final response = await http.get(
+        Uri.parse('$topicsUrl/$subjectId/topics'),
+        headers: {'Authorization': 'Bearer $accessToken'},
+      );
+      if (response.statusCode == 200) {
+        final List<dynamic> data = jsonDecode(response.body);
+        _units = data.map((json) => Unit.fromJson(json)).toList();
+      } else {
+        throw Exception('Failed to load units: ${response.statusCode}');
+      }
+    } catch (e) {
+      _unitsError = e.toString();
+    } finally {
+      _isLoadingUnits = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> generateQuiz() async {
+    if (_selectedSubjectName == null ||
+        _selectedUnitName == null ||
+        _selectedQuestionCount == null) {
+      _quizError = 'Please select a subject, unit, and number of questions.';
       notifyListeners();
       return;
     }
 
-    _isLoadingMessages = true;
-    _errorFetchingMessages = null;
+    _isLoadingQuiz = true;
+    _quizError = null;
+    _questions = [];
+    _currentQuestionIndex = 0;
+    _score = 0; // Reset score before generating a new quiz
+    _isQuizFinished = false; // Reset status
+    _selectedAnswer = null;
+    _isAnswerSubmitted = false;
     notifyListeners();
 
+    // Corrected payload keys to match the provided API specification
+    final payload = {
+      'subject': _selectedSubjectName,
+      'unit': _selectedUnitName,
+      'size': _selectedQuestionCount,
+    };
+
     try {
-      final response = await http.get(
-        Uri.parse('https://shiksha-gpt.com/api/conversation/$chatId'),
-        headers: {'Authorization': 'Bearer $accessToken'},
+      final response = await http.post(
+        Uri.parse(generateQuizUrl),
+        headers: {
+          'Authorization': 'Bearer $accessToken',
+          'Content-Type': 'application/json',
+        },
+        body: jsonEncode(payload),
       );
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        final List<dynamic> apiMessages = data['messages'];
-        _messages = apiMessages
-            .map((msg) => Message(
-                  id: msg['created_at'].toString(),
-                  text: msg['content'],
-                  sender: msg['role'] == 'user' ? 'user' : 'ai',
-                ))
-            .toList();
+        // Correctly parse the list from the 'response' key
+        final List<dynamic> quizData = data['response'];
+        _questions = quizData.map((json) => QuizQuestion.fromJson(json)).toList();
       } else {
-        throw Exception('Failed to fetch messages: ${response.statusCode}');
+        throw Exception('Failed to generate quiz: ${response.statusCode}');
       }
     } catch (e) {
-      _errorFetchingMessages = e.toString();
+      _quizError = e.toString();
     } finally {
-      _isLoadingMessages = false;
+      _isLoadingQuiz = false;
       notifyListeners();
-      _scrollToBottom();
     }
-  }
-
-  Future<void> handleSendMessage() async {
-    final prompt = _messageController.text.trim();
-    if (prompt.isEmpty || _isSendingMessage) return;
-
-    _isSendingMessage = true;
-    _messageController.clear();
-    _messages = [..._messages, Message(id: DateTime.now().toString(), text: prompt, sender: 'user')];
-    notifyListeners();
-    _scrollToBottom();
-
-    final payload = {
-      'user_id': userProfile.id,
-      'prompt': prompt,
-      if (_selectedChatId != null) 'conversation_id': _selectedChatId,
-    };
-
-    try {
-      final response = await post('https://shiksha-gpt.com/api/message', payload, accessToken);
-      final data = jsonDecode(response.body);
-
-      if (response.statusCode == 200) {
-        final aiResponse = (data['messages'] as List<dynamic>).firstWhere(
-          (msg) => msg['role'] == 'assistant' && msg['content'].isNotEmpty,
-          orElse: () => null,
-        );
-        if (aiResponse != null) {
-          _messages = [..._messages, Message(id: aiResponse['created_at'].toString(), text: aiResponse['content'], sender: 'ai')];
-        } else {
-          _messages = [..._messages, Message(id: DateTime.now().toString(), text: "I couldn't get a response. Please try again.", sender: 'ai')];
-        }
-
-        if (_selectedChatId == null) {
-          if (data['conversation_id'] != null) {
-            _selectedChatId = data['conversation_id'];
-            final newChatTitle = (data['messages'] as List<dynamic>).firstWhere(
-              (msg) => msg['role'] == 'user',
-              orElse: () => {'content': 'New Chat'},
-            )['content'];
-            final newChatHistoryItem = ChatHistoryItem(id: data['conversation_id'], title: newChatTitle);
-            _allChatHistory = [newChatHistoryItem, ..._allChatHistory];
-          }
-        }
-      } else {
-        throw Exception('Failed to send message: ${response.statusCode}');
-      }
-    } catch (e) {
-      _messages = [..._messages, Message(id: DateTime.now().toString(), text: 'An error occurred: ${e.toString()}', sender: 'ai')];
-    } finally {
-      _isSendingMessage = false;
-      notifyListeners();
-      _scrollToBottom();
-    }
-  }
-
-  void handleSelectChat(String chatId) {
-    _selectedChatId = chatId;
-    _fetchChatMessages(chatId);
-  }
-
-  void startNewChat() {
-    _messages = [];
-    _selectedChatId = null;
-    notifyListeners();
-  }
-
-  void handleCopy(String textToCopy, String messageId) {
-    Clipboard.setData(ClipboardData(text: textToCopy));
-    _copiedMessageId = messageId;
-    notifyListeners();
-    // Fluttertoast.showToast(msg: "Copied!");
-    _copiedMessageTimer?.cancel();
-    _copiedMessageTimer = Timer(const Duration(seconds: 2), () {
-      _copiedMessageId = null;
-      notifyListeners();
-    });
-  }
-
-  void _scrollToBottom() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (_scrollController.hasClients) {
-        _scrollController.animateTo(
-          _scrollController.position.maxScrollExtent,
-          duration: const Duration(milliseconds: 300),
-          curve: Curves.easeOut,
-        );
-      }
-    });
-  }
-
-  @override
-  void dispose() {
-    _messageController.dispose();
-    _scrollController.dispose();
-    _copiedMessageTimer?.cancel();
-    super.dispose();
   }
 }
 
-class ChatScreen extends StatefulWidget {
-  final bool isSidebarOpen;
-  final ValueChanged<bool> onSidebarToggled;
-  final ValueChanged<ScreenType> setCurrentScreen;
+class QuizGeneratorScreen extends StatelessWidget {
+  final VoidCallback onBack;
   final String accessToken;
   final UserProfile userProfile;
 
-  const ChatScreen({
-    super.key,
-    required this.isSidebarOpen,
-    required this.onSidebarToggled,
-    required this.setCurrentScreen,
-    required this.accessToken,
-    required this.userProfile,
-  });
-
-  @override
-  State<ChatScreen> createState() => _ChatScreenState();
-}
-
-class _ChatScreenState extends State<ChatScreen> {
-  void _showContextMenu(BuildContext context, String text, Offset position, ChatState chatState) {
-    showMenu( 
-      context: context,
-      position: RelativeRect.fromRect(
-        position & const Size(10, 10),
-        Offset.zero & MediaQuery.of(context).size,
-      ),
-      items: <PopupMenuEntry>[
-        PopupMenuItem(
-          value: 'copy',
-          child: const ListTile(
-            leading: Icon(Icons.copy),
-            title: Text('Copy'),
-          ),
-          onTap: () {
-            Clipboard.setData(ClipboardData(text: text));
-            //Fluttertoast.showToast(msg: "Copied!");
-          },
-        ),
-        PopupMenuItem(
-          value: 'select_text',
-          child: const ListTile(
-            leading: Icon(Icons.text_fields),
-            title: Text('Select text'),
-          ),
-          onTap: () {
-            chatState.setSelectedMessageText(text);
-            chatState.toggleIsSelectTextModalVisible(true);
-          },
-        ),
-      ],
-    );
-  }
+  const QuizGeneratorScreen({super.key, required this.onBack, required this.accessToken, required this.userProfile});
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final width = MediaQuery.of(context).size.width;
-
     return ChangeNotifierProvider(
-      create: (context) => ChatState(accessToken: widget.accessToken, userProfile: widget.userProfile),
-      child: Stack(
-        children: [
-          // Main chat view
-          Consumer<ChatState>(
-            builder: (context, chatState, child) {
-              return Column(
-                children: [
-                  _ChatHeader(
-                    selectedChatTitle: chatState.getSelectedChatTitle(),
-                    onToggleSidebar: () {
-                      FocusScope.of(context).unfocus();
-                      widget.onSidebarToggled(!widget.isSidebarOpen);
-                    },
-                    onStartNewChat: () {
-                      FocusScope.of(context).unfocus();
-                      chatState.startNewChat();
-                      widget.onSidebarToggled(false);
-                      
-                    
-                    },
-                  ),
-                  Expanded(
-                    child: _ChatContent(
-                      isChatSelected: chatState.selectedChatId != null,
-                      isLoadingMessages: chatState.isLoadingMessages,
-                      errorFetchingMessages: chatState.errorFetchingMessages,
-                      messages: chatState.messages,
-                      isSendingMessage: chatState.isSendingMessage,
-                      userProfile: widget.userProfile,
-                      scrollController: chatState.scrollController,
-                      onLongPress: (BuildContext ctx, String text, Offset pos) {
-                        chatState.setSelectedMessageText(text);
-                        _showContextMenu(ctx, text, pos, chatState);
-                      },
-                      copiedMessageId: chatState.copiedMessageId,
-                      onCopy: chatState.handleCopy,
-                    ),
-                  ),
-                  _InputContainer(
-                    messageController: chatState.messageController,
-                    isSendingMessage: chatState.isSendingMessage,
-                    isTranscribing: chatState.isTranscribing,
-                    isListening: chatState.isListening,
-                    isDeepResearchActive: chatState.isDeepResearchActive,
-                    onDeepResearchToggle: chatState.toggleDeepResearch,
-                    onMicPress: () async { final chatState = Provider.of<ChatState>(context, listen: false);
-                      chatState.toggleIsListening(!chatState.isListening);},
-                    onSendMessage: chatState.handleSendMessage,
-                  ),
-                ],
-              );
-            },
+      create: (_) => QuizState(accessToken: accessToken, userId: userProfile.id),
+      child: Scaffold(
+        appBar: AppBar(
+          leading: IconButton(
+            icon: const Icon(Icons.arrow_back),
+            onPressed: onBack,
           ),
-
-          // Overlay to close sidebar
-          if (widget.isSidebarOpen)
-            Positioned.fill(
-              child: GestureDetector(
-                onTap: () => widget.onSidebarToggled(false),
-                child: Container(
-                  color: Colors.black54,
-                ),
-              ),
-            ),
-
-          // Sidebar
-          AnimatedPositioned(
-            duration: const Duration(milliseconds: 300),
-            curve: Curves.easeOut,
-            left: widget.isSidebarOpen ? 0 : -width * 0.75,
-            top: 0,
-            bottom: 0,
-            width: width * 0.75,
-            child: Material(
-              color: theme.colorScheme.surface,
-              child: Consumer<ChatState>(
-                builder: (context, chatState, child) {
-                  return _Sidebar(
-                    isSidebarOpen: widget.isSidebarOpen,
-                    onClose: () => widget.onSidebarToggled(false),
-                    onSelectChat: (id) {
-                      FocusScope.of(context).unfocus();
-                      chatState.handleSelectChat(id);
-                      widget.onSidebarToggled(false);
-                    },
-                    onStartNewChat: () { 
-                      chatState.startNewChat();
-                      widget.onSidebarToggled(false);
-                    },
-                    onSettingsPressed: () {
-                      widget.onSidebarToggled(false);
-                      widget.setCurrentScreen(ScreenType.settings);
-                    },
-                    userProfile: widget.userProfile,
-                    // Use the filtered list here
-                    fetchedChatHistory: chatState.filteredChatHistory,
-                    isLoadingHistory: chatState.isLoadingHistory,
-                    errorFetchingHistory: chatState.errorFetchingHistory,
-                    selectedChatId: chatState.selectedChatId,
-                    onSearchChanged: chatState.updateSearchQuery,
-                  );
-                },
-              ),
-            ),
-          ),
+          title: const Text('Quiz Generator', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
           
-          // Select Text Modal
-          Consumer<ChatState>(
-            builder: (context, chatState, child) {
-              if (chatState.isSelectTextModalVisible) {
-                return SelectTextModal(
-                  text: chatState.selectedMessageText,
-                  onClose: () => chatState.toggleIsSelectTextModalVisible(false),
+        ),
+        body: Consumer<QuizState>(
+          builder: (context, quizState, child) {
+            if (quizState.isLoadingSubjects) {
+              return const Center(child: CircularProgressIndicator());
+            }
+            if (quizState.subjectsError != null) {
+              return Center(child: Text('Error: ${quizState.subjectsError}'));
+            }
+
+            if (quizState.selectedSubjectId == null) {
+              return _SubjectSelection(
+                subjects: quizState.subjects,
+                onSubjectSelected: (id, name, slug) => quizState.selectSubject(id, name, slug),
+              );
+            }
+
+            if (quizState.selectedUnitId == null) {
+              return _UnitSelection(
+                units: quizState.units,
+                isLoadingUnits: quizState.isLoadingUnits,
+                unitsError: quizState.unitsError,
+                onUnitSelected: (id, name) => quizState.selectUnit(id, name),
+                onBack: quizState.goBackToSubjectSelection,
+              );
+            }
+
+            if (quizState.selectedQuestionCount == null) {
+              return _QuestionCountSelection(
+                onCountSelected: (count) {
+                  quizState.selectQuestionCount(count);
+                  quizState.generateQuiz();
+                },
+                onBack: quizState.goBackToUnitSelection,
+              );
+            }
+
+            if (quizState.isLoadingQuiz) {
+              return const Center(child: CircularProgressIndicator());
+            }
+
+            if (quizState.quizError != null) {
+              return Center(child: Text('Error: ${quizState.quizError}'));
+            }
+
+            if (quizState.questions.isNotEmpty) {
+              // Check if quiz is finished to show results
+              if (quizState.isQuizFinished) {
+                return _QuizResultScreen(
+                  score: quizState.score,
+                  totalQuestions: quizState.questions.length,
+                  onPlayMore: quizState.goBackToSubjectSelection,
                 );
               }
-              return const SizedBox.shrink();
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
+              
+              // If not finished, show current question
+              return _QuizView(
+                question: quizState.currentQuestion!,
+                onAnswerSelected: quizState.selectAnswer,
+                onAnswerSubmitted: quizState.submitAnswer,
+                onNextQuestion: quizState.nextQuestion,
+                selectedAnswer: quizState.selectedAnswer,
+                isAnswerSubmitted: quizState.isAnswerSubmitted,
+              );
+            }
 
-class _ChatHeader extends StatelessWidget {
-  final String selectedChatTitle;
-  final VoidCallback onToggleSidebar;
-  final VoidCallback onStartNewChat;
-
-  const _ChatHeader({
-    required this.selectedChatTitle,
-    required this.onToggleSidebar,
-    required this.onStartNewChat,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-      decoration: BoxDecoration(
-        color: theme.colorScheme.surface,
-        border: Border(bottom: BorderSide(color: theme.colorScheme.surface, width: 0.5)),
-      ),
-      child: Row(
-        mainAxisAlignment: MainAxisAlignment.spaceBetween,
-        children: [
-          IconButton(
-            icon: const Icon(Icons.menu),
-            color: theme.colorScheme.onSurface,
-            onPressed: onToggleSidebar,
-          ),
-          Flexible(
-            child: Text(
-              selectedChatTitle,
-              style: theme.textTheme.titleLarge?.copyWith(
-                fontWeight: FontWeight.w400,
-                color: theme.colorScheme.onSurface,
-              ),
-              overflow: TextOverflow.ellipsis,
-            ),
-          ),
-          IconButton(
-            icon: const Icon(Icons.add),
-            color: theme.colorScheme.onSurface,
-            onPressed: onStartNewChat,
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _ChatContent extends StatelessWidget {
-  final bool isChatSelected;
-  final bool isLoadingMessages;
-  final String? errorFetchingMessages;
-  final List<Message> messages;
-  final bool isSendingMessage;
-  final UserProfile userProfile;
-  final ScrollController scrollController;
-  final Function(BuildContext, String, Offset) onLongPress;
-  final String? copiedMessageId;
-  final void Function(String, String) onCopy;
-
-  const _ChatContent({
-    required this.isChatSelected,
-    required this.isLoadingMessages,
-    required this.errorFetchingMessages,
-    required this.messages,
-    required this.isSendingMessage,
-    required this.userProfile,
-    required this.scrollController,
-    required this.onLongPress,
-    required this.copiedMessageId,
-    required this.onCopy,
-  });
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    if (isLoadingMessages) {
-      return Center(child: Text('Loading messages...', style: TextStyle(color: theme.colorScheme.onSurface)));
-    }
-
-    if (errorFetchingMessages != null) {
-      return Center(child: Text('Error: $errorFetchingMessages', style: TextStyle(color: Colors.red)));
-    }
-
-    if (!isChatSelected && messages.isEmpty && !isSendingMessage) {
-      return Center(
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Image.asset('assets/icon.png', width: 90, height: 90),
-            const SizedBox(height: 12),
-            Text('Hi${userProfile.name.isNotEmpty ? ', ${userProfile.name.split(' ')[0]}' : ''}, I\'m ShikshaGPT.',
-                style: theme.textTheme.titleMedium?.copyWith(color: theme.colorScheme.onSurface)),
-            const SizedBox(height: 8),
-            Text('How can I help you today?', style: theme.textTheme.bodyMedium?.copyWith(color: theme.colorScheme.onSurface)),
-          ],
-        ),
-      );
-    }
-    return GestureDetector(
-      onTap: () {
-        // This empty onTap handler prevents the focus from being lost.
-        FocusScope.of(context).unfocus();
-      },
-      child: ListView.builder(
-        controller: scrollController,
-        itemCount: messages.length + (isSendingMessage ? 1 : 0),
-        itemBuilder: (context, index) {
-          if (index < messages.length) {
-            final message = messages[index];
-            final isUser = message.sender == 'user';
-            final isAi = message.sender == 'ai';
-            return Align(
-              alignment: isUser ? Alignment.centerRight : Alignment.centerLeft,
-              child: GestureDetector(
-                onLongPressStart: (details){
-                  HapticFeedback.vibrate(); 
-                  onLongPress(context, message.text, details.globalPosition);
-                },
-                child: Container(
-                  constraints: BoxConstraints(
-                      maxWidth: isAi
-                      ? MediaQuery.of(context).size.width // full width
-                      : MediaQuery.of(context).size.width * 0.7, // 70% for user
-                    ),
-                  padding: const EdgeInsets.all(10),
-                  margin: const EdgeInsets.symmetric(vertical: 8, horizontal: 16),
-                  decoration: BoxDecoration(
-                    color: isUser ? theme.colorScheme.onPrimary : theme.colorScheme.surface,
-                    borderRadius: BorderRadius.only(
-                      topLeft: const Radius.circular(16),
-                      topRight: isUser ? const Radius.circular(4) : const Radius.circular(16),
-                      bottomLeft: isUser ? const Radius.circular(16) : const Radius.circular(4),
-                      bottomRight: isUser ? const Radius.circular(16) : const Radius.circular(16),
-                    ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      if (isAi)
-                        Row(
-                          children: [
-                            Image.asset('assets/icon.png', width: 50, height: 50),
-                          ],
-                        ),
-                      GptMarkdown(
-                          message.text,
-                          style: Theme.of(context).textTheme.bodyMedium?.copyWith(
-                            fontSize: 17,
-                            fontWeight: FontWeight.w400,
-                            color: theme.colorScheme.onSurface,
-                          ),
-                        ),
-                      if (isAi && index == messages.length - 1)
-                        Align(
-                          alignment: Alignment.centerLeft,
-                          child: IconButton(
-                            icon: Icon(copiedMessageId == message.id ? Icons.check : Icons.copy, size: 16),
-                            color: theme.colorScheme.onSurface.withValues(alpha:0.7),
-                            onPressed: () => onCopy(message.text, message.id),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
+            return Center(
+              child: ElevatedButton(
+                onPressed: quizState.generateQuiz,
+                child: const Text('Generate Quiz'),
               ),
             );
-          } else {
-            return const Center(child: CircularProgressIndicator());
-          }
-        },
+          },
+        ),
       ),
     );
   }
 }
 
-class _InputContainer extends StatefulWidget {
-  final TextEditingController messageController;
-  final bool isSendingMessage;
-  final bool isTranscribing;
-  final bool isListening;
-  final bool isDeepResearchActive;
-  final VoidCallback onDeepResearchToggle;
-  final VoidCallback onMicPress;
-  final VoidCallback onSendMessage;
+// --- Individual Screen Widgets (Stateless for better performance) ---
 
-  const _InputContainer({
-    required this.messageController,
-    required this.isSendingMessage,
-    required this.isTranscribing,
-    required this.isListening,
-    required this.isDeepResearchActive,
-    required this.onDeepResearchToggle,
-    required this.onMicPress,
-    required this.onSendMessage,
+class _SubjectSelection extends StatelessWidget {
+  final List<Subject> subjects;
+  final Function(String, String, String) onSubjectSelected;
+
+  const _SubjectSelection({
+    required this.subjects,
+    required this.onSubjectSelected,
   });
-
-  @override
-  State<_InputContainer> createState() => _InputContainerState();
-}
-
-class _InputContainerState extends State<_InputContainer> {
-  final _audioRecorder = AudioRecorder();
-  String? _audioFilePath;
-
-  @override
-  void initState() {
-    super.initState();
-    widget.messageController.addListener(() {
-      setState(() {});
-    });
-  }
-
-  @override
-  void dispose() {
-    _audioRecorder.dispose();
-    super.dispose();
-  }
-
-  /// Handles the microphone button press to start, stop, or cancel recording.
-  Future<void> _onMicPressed() async {
-    final chatState = Provider.of<ChatState>(context, listen: false);
-    if (chatState.isListening) {
-      // If already listening, stop and transcribe.
-      _stopRecording(chatState);
-    } else {
-      // If not listening, start recording.
-      _startRecording(chatState);
-    }
-  }
-
-  /// Starts the audio recording process.
-  Future<void> _startRecording(ChatState chatState) async {
-    try {
-      if (await _audioRecorder.hasPermission()) {
-        final directory = await getTemporaryDirectory();
-        _audioFilePath = '${directory.path}/shiksha_gpt_audio.wav';
-
-        await _audioRecorder.start(
-          const RecordConfig(
-            encoder: AudioEncoder.wav,
-            sampleRate: 16000,
-            numChannels: 1,
-            echoCancel: true,
-            autoGain: true,
-            noiseSuppress: true,
-          ),
-          path: _audioFilePath!,
-        );
-        print('Started ------------------------------------recording: $_audioFilePath');
-
-        chatState.toggleIsListening(true);
-      } else {
-        // Handle case where permission is denied
-        if (mounted) {
-          ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(
-                content: Text('Microphone permission not granted.'),
-                duration: Duration(seconds: 2)),
-          );
-        }
-      }
-    } catch (e) {
-      print('Error starting recording: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Failed to start recording.'),
-              duration: Duration(seconds: 2)),
-        );
-      }
-    }
-  }
-
-  /// Stops the audio recording and initiates the transcription process.
-  Future<void> _stopRecording(ChatState chatState) async {
-    try {
-      final path = await _audioRecorder.stop();
-      chatState.toggleIsListening(false);
-      chatState.toggleIsTranscribing(true); // Start the transcription process and show the overlay
-
-      if (path != null) {
-        final file = File(path);
-        final fileSize = await file.length();
-        print("✅ File exists at--------------: $path");
-        print("✅ File size is--------------: $fileSize bytes");
-        await _transcribeAudio(path, chatState);
-      }
-    } catch (e) {
-      print('Error stopping recording: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-              content: Text('Failed to stop recording.'),
-              duration: Duration(seconds: 2)),
-        );
-      }
-    }
-  }
-
-  /// Transcribes the recorded audio file by sending it to the API.
-  Future<void> _transcribeAudio(String filePath, ChatState chatState) async {
-    try {
-      final file = File(filePath);
-      final fileSize = await file.length();
-      print("✅ File size is \\\\\\\\\\\\\\: $fileSize bytes");
-      if (!await file.exists()) {
-        throw Exception('Audio file not found.');
-      }
-
-      final uri = Uri.parse('https://shiksha-gpt.com/api/transcribe/');
-      final request = http.MultipartRequest('POST', uri)
-        ..headers['Authorization'] = 'Bearer ${chatState.accessToken}'
-        //..fields['type'] = 'audio/wav'
-        ..files.add(
-          await http.MultipartFile.fromPath(
-            'file',
-            filePath,
-          ),
-        );
-
-      final response = await request.send();
-      final responseBody = await response.stream.bytesToString();
-
-      print('Transcription response: $responseBody');
-      print('Transcription response status: ${response.statusCode}');
-
-      if (response.statusCode == 200) {
-        final transcribedData = jsonDecode(responseBody);
-        final transcript = transcribedData['results'][0]['transcript'] as String?;
-
-        if (transcript != null && transcript.isNotEmpty) {
-          // Populate the input container with the transcribed text.
-          chatState.messageController.text = transcript;
-        } else {
-          throw Exception('No transcript found in the API response.');
-        }
-      } else {
-        final errorBody = await response.stream.bytesToString();
-        throw Exception('API request failed with status ${response.statusCode}: $errorBody');
-      }
-    } catch (e) {
-      print('Transcription error: $e');
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-              content: Text('Transcription failed: ${e.toString()}'),
-              duration: const Duration(seconds: 3)),
-        );
-      }
-    } finally {
-      chatState.toggleIsTranscribing(false);
-      // Clean up the temporary file after transcription.
-      if (await File(filePath).exists()) {
-        File(filePath).delete();
-      }
-    }
-  }
-
-  /// Cancels the current recording and deletes the temporary file.
-  Future<void> _cancelRecording() async {
-    await _audioRecorder.stop();
-    if (_audioFilePath != null && await File(_audioFilePath!).exists()) {
-      await File(_audioFilePath!).delete();
-    }
-    _audioFilePath = null;
-  }
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final bool isInputEmpty = widget.messageController.text.trim().isEmpty;
-
+    final random = Random();
+      final startIndex = random.nextInt(subjectColors.length);
     return Container(
-      padding: const EdgeInsets.only(left: 10, top: 10, right: 10, bottom: 30),
       decoration: BoxDecoration(
-        color: theme.colorScheme.secondary,
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(24),
+        color: theme.colorScheme.tertiary, // 🔹 background color
+        borderRadius: BorderRadius.only(
+          topLeft: Radius.circular(24), 
           topRight: Radius.circular(24),
         ),
       ),
-      child: Stack(
-        alignment: Alignment.center,
+      
+      child: Column(
         children: [
-          // The regular input UI, always present in the stack
-          Column(
-            children: [
-              Container(
-                padding: const EdgeInsets.symmetric(horizontal: 5),
-                child: TextField(
-                  controller: widget.messageController,
-                  decoration: const InputDecoration(
-                    hintText: 'Ask ShikshaGPT',
-                    hintStyle: TextStyle(color: Color.fromARGB(255, 98, 97, 97)),
-                    border: InputBorder.none,
-                  ),
-                  maxLines: 6,
-                  minLines: 1,
-                ),
-              ),
-              const SizedBox(height: 6),
-              Row(
-                mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                children: [
-                  Row(
-                    children: [
-                      FloatingActionButton(
-                        onPressed: () {},
-                        mini: true,
-                        backgroundColor: theme.colorScheme.secondary,
-                        child: Text('+',
-                            style: theme.textTheme.headlineSmall
-                                ?.copyWith(color: theme.colorScheme.onSecondary)),
-                      ),
-                      const SizedBox(width: 8),
-                      ElevatedButton(
-                        onPressed: widget.onDeepResearchToggle,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: widget.isDeepResearchActive
-                              ? theme.colorScheme.primary
-                              : theme.colorScheme.onPrimary,
-                          shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(9999)),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 10, vertical: 7),
-                        ),
-                        child: Text(
-                          'Deep Research',
-                          style: TextStyle(
-                            color: widget.isDeepResearchActive
-                                ? Colors.white
-                                : theme.colorScheme.onSurface,
-                          ),
-                        ),
-                      ),
-                    ],
-                  ),
-                  Row(
-                    children: [
-                      // Mic button with logic to start/stop recording.
-                      FloatingActionButton(
-                        onPressed: _onMicPressed,
-                        mini: true,
-                        backgroundColor: widget.isListening
-                            ? theme.colorScheme.primary
-                            : theme.colorScheme.secondary,
-                        child: widget.isListening
-                            ? const Icon(Icons.stop, color: Colors.white)
-                            : Icon(Icons.mic, color: theme.colorScheme.onSurface),
-                      ),
-                      const SizedBox(width: 8),
-                      // Send message button.
-                      FloatingActionButton(
-                        onPressed: isInputEmpty ? null : widget.onSendMessage,
-                        mini: true,
-                        backgroundColor: isInputEmpty
-                            ? theme.colorScheme.primary.withOpacity(0.5)
-                            : theme.colorScheme.primary,
-                        child: Icon(Icons.arrow_upward,
-                            color: theme.colorScheme.secondary),
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ],
+          const Padding(
+            padding: EdgeInsets.only(left: 16.0, right: 16.0, top: 26.0, bottom: 16.0),
+            child: Text(
+              'Select a Subject',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w300),
+            ),
           ),
-          
-          // Transcription overlay that covers the entire input area
-          if (widget.isTranscribing)
-            _TranscribingOverlay(),
+          Expanded(
+            child: GridView.builder(
+              padding: const EdgeInsets.all(16),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 2,
+                crossAxisSpacing: 16,
+                mainAxisSpacing: 16,
+                childAspectRatio: 1.5,
+              ),
+              itemCount: subjects.length,
+              itemBuilder: (context, index) {
+                final colorIndex = (startIndex + index) % subjectColors.length;
+                final color = subjectColors[colorIndex];
+                final subject = subjects[index];
+                return Card(
+                  color: color, // optional: card color
+                  elevation: 2, // shadow for card
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: InkWell(
+                    onTap: () => onSubjectSelected(
+                      subject.id,
+                      subject.name,
+                      subject.slug,
+                    ),
+                    child: Center(
+                      child: Text(
+                        subject.name,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w500,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                  ),
+                );
+              },
+            ),
+          ),
         ],
       ),
     );
   }
 }
 
-class _Sidebar extends StatelessWidget {
-  final bool isSidebarOpen;
-  final VoidCallback onClose;
-  final Function(String) onSelectChat;
-  final VoidCallback onStartNewChat;
-  final VoidCallback onSettingsPressed;
-  final UserProfile userProfile;
-  final List<ChatHistoryItem> fetchedChatHistory;
-  final bool isLoadingHistory;
-  final String? errorFetchingHistory;
-  final ValueChanged<String> onSearchChanged;
-  final String? selectedChatId; // Added selectedChatId
+class _UnitSelection extends StatelessWidget {
+  final List<Unit> units;
+  final bool isLoadingUnits;
+  final String? unitsError;
+  final Function(String, String) onUnitSelected;
+  final VoidCallback onBack;
 
-  const _Sidebar({
-    required this.isSidebarOpen,
-    required this.onClose,
-    required this.onSelectChat,
-    required this.onStartNewChat,
-    required this.onSettingsPressed,
-    required this.userProfile,
-    required this.fetchedChatHistory,
-    required this.isLoadingHistory,
-    required this.errorFetchingHistory,
-    required this.onSearchChanged,
-    required this.selectedChatId, // Added selectedChatId
+  const _UnitSelection({
+    required this.units,
+    required this.isLoadingUnits,
+    required this.unitsError,
+    required this.onUnitSelected,
+    required this.onBack,
   });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final width = MediaQuery.of(context).size.width;
-
-    return AnimatedPositioned(
-      duration: const Duration(milliseconds: 300),
-      curve: Curves.easeOut,
-      left: isSidebarOpen ? 0 : -width * 0.75,
-      top: 0,
-      bottom: 0,
-      width: width * 0.75,
-      child: Material(
-        color: theme.colorScheme.surface,
-        child: Column(
-          children: [
-            Container(
-              padding: const EdgeInsets.only(left: 10, right: 10, top: 6, bottom: 2),
-              child: TextField(
-                onChanged: onSearchChanged,
-                decoration: InputDecoration(
-                  filled: true,
-                  fillColor: theme.colorScheme.onPrimary,
-                  prefixIcon: const Icon(Icons.search),
-                  hintText: 'Search',
-                  isDense: true,
-                  border: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(999),
-                    borderSide: BorderSide.none,
-                  ),
-                  enabledBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(999),
-                    borderSide: BorderSide.none,
-                  ),
-                  focusedBorder: OutlineInputBorder(
-                    borderRadius: BorderRadius.circular(999),
-                    borderSide: BorderSide.none,
-                  ),
-                ),
-              ),
-            ),
-            Expanded(
-              child: ListView(
-                padding: EdgeInsets.symmetric(vertical: 0,horizontal: 0),
-                children: [
-                  _SidebarButton(icon: Icons.add,text: 'New Chat',onPressed: onStartNewChat,iconColor: theme.colorScheme.onSecondary,),
-                  _SidebarButton(icon: Icons.file_present, text: 'Summarizer', onPressed: () {}, iconColor: const Color.fromARGB(207, 14, 169, 236)),
-                  _SidebarButton(icon: Icons.quiz, text: 'Quiz Generator', onPressed: () {}, iconColor: const Color.fromARGB(235, 7, 25, 223)),
-                  _SidebarButton(icon: Icons.file_copy, text: 'Flash Card', onPressed: () {}, iconColor: const Color.fromARGB(205, 235, 14, 135)),
-                  const SizedBox(height: 6),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 10.0),
-                    child: Text('RECENT', style: TextStyle(fontWeight: FontWeight.w300, fontSize: 10, color: theme.colorScheme.onSecondary)),
-                  ),
-                  if (isLoadingHistory) const Center(child: CircularProgressIndicator()),
-                  if (errorFetchingHistory != null) Center(child: Text('Error: $errorFetchingHistory', style: const TextStyle(color: Colors.red))),
-                  if (!isLoadingHistory && fetchedChatHistory.isEmpty) const Center(child: Text('No conversations found.')),
-                  ...fetchedChatHistory.map((chat) => _ChatHistoryItem(
-                    chat: chat,
-                    onTap: () => onSelectChat(chat.id),
-                    isSelected: chat.id == selectedChatId,
-                  )),
-                ],
-              ),
-            ),
-            Container(
-              padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 10),
-              margin: const EdgeInsets.only(bottom: 25),
-              decoration: BoxDecoration(
-                border: Border(top: BorderSide(color: theme.colorScheme.surface)),
-              ),
-              child: InkWell(
-                onTap: onSettingsPressed,
-                child: Row(
-                  children: [
-                    CircleAvatar(
-                      backgroundColor: theme.colorScheme.primary,
-                      child: Text(
-                        _getUserInitials(userProfile.name),
-                        style: const TextStyle(color: Colors.white),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Text(userProfile.name, style: const TextStyle(fontWeight: FontWeight.w500)),
-                    const SizedBox(width: 2),
-                    const Icon(Icons.arrow_drop_down),
-                  ],
-                ),
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-
-  String _getUserInitials(String name) {
-    if (name.isEmpty) return 'GU';
-    final parts = name.trim().split(' ');
-    if (parts.length > 1) {
-      return (parts[0][0] + parts.last[0]).toUpperCase();
+    
+    if (isLoadingUnits) {
+      return const Center(child: CircularProgressIndicator());
     }
-    return parts[0][0].toUpperCase();
-  }
-}
-
-class _SidebarButton extends StatelessWidget {
-  final IconData icon;
-  final String text;
-  final VoidCallback onPressed;
-  final Color iconColor;
-  const _SidebarButton({required this.icon, required this.text, required this.onPressed, required this.iconColor});
-
-  @override
-  Widget build(BuildContext context) {
-    return ListTile(
-      dense: true,
-      contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-      leading: Icon(icon,color: iconColor,),
-      title: Text(text,style: const TextStyle(fontWeight: FontWeight.bold,fontSize: 16),),
-      onTap: onPressed,
-    );
-  }
-}
-
-class _ChatHistoryItem extends StatelessWidget {
-  final ChatHistoryItem chat;
-  final VoidCallback onTap;
-  final bool isSelected;
-
-  const _ChatHistoryItem({
-    required this.chat,
-    required this.onTap,
-    required this.isSelected,
-  });
-
-  @override
-  Widget build(BuildContext context) {
+    if (unitsError != null) {
+      return Center(child: Text('Error: $unitsError'));
+    }
     final theme = Theme.of(context);
+    final random = Random();
+      final startIndex = random.nextInt(subjectColors.length);
     return Container(
       decoration: BoxDecoration(
-        color: isSelected ? theme.colorScheme.onPrimary : theme.colorScheme.surface,
-      ),
-      child: ListTile(
-        dense: true,
-        contentPadding: const EdgeInsets.symmetric(horizontal: 10),
-        title: Text(
-          chat.title,
-          overflow: TextOverflow.ellipsis,
-          style: TextStyle(
-            color: isSelected ? theme.colorScheme.onSurface : theme.colorScheme.onSurface,
-            fontSize: 18,
-          ),
+        color: theme.colorScheme.tertiary, // 🔹 background color
+        borderRadius: BorderRadius.only(
+          topLeft: Radius.circular(24), 
+          topRight: Radius.circular(24),
         ),
-        onTap: onTap,
       ),
-    );
-  }
-}
-
-class SelectTextModal extends StatefulWidget {
-  final String text;
-  final VoidCallback onClose;
-
-  const SelectTextModal({
-    super.key,
-    required this.text,
-    required this.onClose,
-  });
-
-  @override
-  State<SelectTextModal> createState() => _SelectTextModalState();
-}
-
-class _SelectTextModalState extends State<SelectTextModal> {
-  late FocusNode _focusNode;
-
-  @override
-  void initState() {
-    super.initState();
-    _focusNode = FocusNode();
-  }
-
-  @override
-  void dispose() {
-    _focusNode.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-
-    return Dialog(
-      insetPadding: const EdgeInsets.all(20), // prevents full width
-      child: Container(
-        decoration: BoxDecoration(
-          color: theme.colorScheme.secondary,
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(
-            color: theme.colorScheme.primary,
-            width: 1,
-          ),
-          boxShadow: [
-            BoxShadow(
-              color: Colors.black.withOpacity(0.3),
-              blurRadius: 12,
-              offset: const Offset(0, 6),
-            ),
-          ],
-        ),
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxWidth: MediaQuery.of(context).size.width * 0.9,
-            maxHeight: MediaQuery.of(context).size.height * 0.9,
-          ),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+      child: Column(
+      children: [
+        Padding(
+          padding: EdgeInsets.only(left: 16.0, right: 16.0, top: 26.0, bottom: 16.0),
+          child: Stack(
+            alignment: Alignment.center,
             children: [
-              // Header stays fixed
-              Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-                child: Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  children: [
-                    const Text(
-                      "Select Text",
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                    IconButton(
-                      icon: const Icon(Icons.close),
-                      onPressed: widget.onClose,
-                    ),
-                  ],
+              // Center Title
+              const Text(
+                'Select a Unit',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w300,
                 ),
               ),
-              const Divider(height: 1, thickness: 0.2), // optional separator
 
-              // Scrollable content
-              Expanded(
-                child: SelectableRegion(
-                  focusNode: _focusNode,
-                  selectionControls: materialTextSelectionControls, // Material toolbar
-                  child: SingleChildScrollView(
-                    padding: const EdgeInsets.all(16),
-                    child: Text(
-                      widget.text,
-                      style: const TextStyle(fontSize: 15),
+              // Left-aligned Button
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: onBack,
+                  style: TextButton.styleFrom(
+                    //backgroundColor: Colors.blue, // 🔹 background color
+                    foregroundColor: Colors.blue, // 🔹 text color
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      side: const BorderSide(color: Colors.blue, width: 1),
+                    ),
+                  ),
+                  child: const Text(
+                    'Select Subject',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w400,
                     ),
                   ),
                 ),
@@ -1287,94 +593,394 @@ class _SelectTextModalState extends State<SelectTextModal> {
             ],
           ),
         ),
-      ),
-    );
-  }
-}
+        Expanded(
+          child: ListView.builder(
+            padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
+            itemCount: units.length,
+            itemBuilder: (context, index) {
+              final colorIndex = (startIndex + index) % subjectColors.length;
+              final color = subjectColors[colorIndex];
+              final unit = units[index];
 
-class _TranscribingOverlay extends StatelessWidget {
-  const _TranscribingOverlay({Key? key}) : super(key: key);
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Positioned.fill(
-      child: Container(
-        color: theme.colorScheme.secondary,
-        padding: const EdgeInsets.only(left: 10, top: 10, right: 10, bottom: 30),
-        child: const _TranscribingVisualizer(),
-      ),
-    );
-  }
-}
-
-class _TranscribingVisualizer extends StatefulWidget {
-  const _TranscribingVisualizer();
-
-  @override
-  State<_TranscribingVisualizer> createState() => _TranscribingVisualizerState();
-}
-
-class _TranscribingVisualizerState extends State<_TranscribingVisualizer> with SingleTickerProviderStateMixin {
-  late AnimationController _controller;
-  late List<Animation<double>> _animations;
-
-  @override
-  void initState() {
-    super.initState();
-    _controller = AnimationController(
-      duration: const Duration(milliseconds: 1000),
-      vsync: this,
-    )..repeat();
-
-    _animations = List.generate(
-      20,
-      (index) => Tween<double>(begin: 0.2, end: 0.8).animate(
-        CurvedAnimation(
-          parent: _controller,
-          curve: Interval(
-            (index / 20),
-            (index + 1) / 20,
-            curve: Curves.easeInOut,
+              return Card(
+                elevation: 2,
+                margin: const EdgeInsets.symmetric(vertical: 8),
+                shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: InkWell(
+                  borderRadius: BorderRadius.circular(12),
+                  onTap: () => onUnitSelected(unit.id, unit.name),
+                  child: ListTile(
+                    leading: CircleAvatar(
+                      backgroundColor: color,
+                      child: Text(
+                        "${index + 1}", // SN
+                        style: const TextStyle(
+                          fontWeight: FontWeight.bold,
+                          color: Colors.white,
+                        ),
+                      ),
+                    ),
+                    title: Text(
+                      unit.name,
+                      style: const TextStyle(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
           ),
         ),
+
+      ],
       ),
     );
   }
+}
 
-  @override
-  void dispose() {
-    _controller.dispose();
-    super.dispose();
-  }
+class _QuestionCountSelection extends StatelessWidget {
+  final ValueChanged<int> onCountSelected;
+  final VoidCallback onBack;
+
+  const _QuestionCountSelection({required this.onCountSelected, required this.onBack});
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    return SizedBox(
-      height: 48, // Match the typical height of a TextField
-      child: Center(
-        child: AnimatedBuilder(
-          animation: _controller,
-          builder: (context, child) {
-            return Row(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: List.generate(
-                20,
-                (index) => Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 1),
-                  child: Container(
-                    width: 4,
-                    height: 24 * _animations[index].value,
-                    decoration: BoxDecoration(
-                      color: theme.colorScheme.primary.withOpacity(0.6),
-                      borderRadius: BorderRadius.circular(3),
+    const List<int> questionCounts = [5, 10, 15, 20];
+
+    return Container(
+      decoration: BoxDecoration(
+        color: theme.colorScheme.tertiary, // 🔹 background color
+        borderRadius: BorderRadius.only(
+          topLeft: Radius.circular(24), 
+          topRight: Radius.circular(24),
+        ),
+      ),
+      child:Column(
+      children: [
+        Padding(
+          padding: EdgeInsets.only(left: 16.0, right: 16.0, top: 26.0, bottom: 16.0),
+          child: Stack(
+            alignment: Alignment.center,
+            children: [
+              // Center Title
+              const Text(
+                'Select Number of Questions',
+                style: TextStyle(
+                  fontSize: 16,
+                  fontWeight: FontWeight.w300,
+                ),
+              ),
+
+              // Left-aligned Button
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: onBack,
+                  style: TextButton.styleFrom(
+                    //backgroundColor: Colors.blue, // 🔹 background color
+                    foregroundColor: Colors.blue, // 🔹 text color
+                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(8),
+                      side: const BorderSide(color: Colors.blue, width: 1),
+                    ),
+                  ),
+                  child: const Text(
+                    'Select Unit',
+                    style: TextStyle(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w400,
                     ),
                   ),
                 ),
               ),
-            );
-          },
+            ],
+          ),
+        ),
+        Expanded(
+          child: GridView.builder(
+            padding: const EdgeInsets.all(16),
+            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+              crossAxisCount: 2,
+              crossAxisSpacing: 16,
+              mainAxisSpacing: 16,
+              childAspectRatio: 1.5,
+            ),
+            itemCount: questionCounts.length,
+            itemBuilder: (context, index) {
+              final count = questionCounts[index];
+              return Card(
+                child: InkWell(
+                  onTap: () => onCountSelected(count),
+                  child: Center(
+                    child: RichText(
+                      textAlign: TextAlign.center,
+                      text: TextSpan(
+                        style: DefaultTextStyle.of(context).style.copyWith(
+                          fontSize: 14, // base size
+                        ),
+                        children: [
+                          TextSpan(
+                            text: '$count ', // 🔹 bold count
+                            style: const TextStyle(fontWeight: FontWeight.w500,fontSize: 20),
+                          ),
+                          const TextSpan(
+                            text: 'Questions', // 🔹 normal
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+      ],
+      ),
+    );
+  }
+}
+
+class _QuizView extends StatelessWidget {
+  final QuizQuestion question;
+  final ValueChanged<String> onAnswerSelected;
+  final VoidCallback onAnswerSubmitted;
+  final VoidCallback onNextQuestion;
+  final String? selectedAnswer;
+  final bool isAnswerSubmitted;
+
+  const _QuizView({
+    required this.question,
+    required this.onAnswerSelected,
+    required this.onAnswerSubmitted,
+    required this.onNextQuestion,
+    required this.selectedAnswer,
+    required this.isAnswerSubmitted,
+  });
+
+  // Correctly determines the color of the option card
+  Color _getOptionColor(String option, ThemeData theme) {
+    // If the answer hasn't been submitted, all options are transparent
+    if (!isAnswerSubmitted) {
+      return theme.colorScheme.surface;
+    }
+
+    final int correctIndex = int.tryParse(question.correctOptionIndex) ?? -1;
+    final int selectedIndex = question.options.indexOf(selectedAnswer ?? '');
+
+    // Check if the current option being built is the correct answer
+    if (question.options.indexOf(option) == correctIndex) {
+      return Colors.green.withAlpha(31);
+    }
+    // Check if the current option being built is the selected but incorrect answer
+    if (question.options.indexOf(option) == selectedIndex) {
+      return Colors.red.withAlpha(31);
+    }
+    return Colors.transparent;
+  }
+
+  // Correctly determines the text color of the option
+  Color _getOptionTextColor(String option, ThemeData theme) {
+    if (!isAnswerSubmitted) {
+      return theme.colorScheme.onSurface;
+    }
+    final int correctIndex = int.tryParse(question.correctOptionIndex) ?? -1;
+    final int selectedIndex = question.options.indexOf(selectedAnswer ?? '');
+
+    if (question.options.indexOf(option) == correctIndex) {
+      return Colors.green;
+    }
+    if (question.options.indexOf(option) == selectedIndex) {
+      return Colors.red;
+    }
+    return theme.colorScheme.onSurface;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(left: 16.0, right: 16.0, top: 16.0,bottom: 35.0),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          Card(
+            elevation: 4,
+            shadowColor: theme.colorScheme.primary,
+            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), 
+              side: BorderSide(
+                color: theme.colorScheme.primary.withOpacity(0.5), // 🔹 Outline color
+              ),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.all(24.0),
+              child: Text(
+                'Question ${Provider.of<QuizState>(context).currentQuestionIndex + 1}/${Provider.of<QuizState>(context).questions.length}:\n${question.question}', 
+                style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)
+              ),
+            ),
+          ),
+          const SizedBox(height: 20),
+          Expanded(
+            child: ListView(
+              children: question.options.map((option) {
+                final isEnabled = !isAnswerSubmitted;
+
+                return Padding(
+                  padding: const EdgeInsets.symmetric(vertical: 8.0),
+                  child: ElevatedButton(
+                    onPressed: isEnabled ? () => onAnswerSelected(option) : null,
+                    style: ButtonStyle(
+                      backgroundColor: MaterialStateProperty.all<Color>(
+                        _getOptionColor(option, theme),
+                      ),
+                      foregroundColor: MaterialStateProperty.all<Color>(
+                        _getOptionTextColor(option, theme),
+                      ),
+                      shape: MaterialStateProperty.all<RoundedRectangleBorder>(
+                        RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(12),
+                          side: BorderSide(
+                            color: selectedAnswer == option
+                                ? theme.colorScheme.primary
+                                : theme.colorScheme.outline,
+                          ),
+                        ),
+                      ),
+                      padding: MaterialStateProperty.all<EdgeInsetsGeometry>(
+                        const EdgeInsets.all(16),
+                      ),
+                    ),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(option),
+                    ),
+                  ),
+                );
+              }).toList(),
+            ),
+          ),
+          const SizedBox(height: 20),
+          if (!isAnswerSubmitted)
+            ElevatedButton(
+              onPressed: selectedAnswer != null ? onAnswerSubmitted : null,
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                backgroundColor: selectedAnswer != null ? theme.colorScheme.primary : theme.colorScheme.onSurface.withAlpha(20),
+                foregroundColor: selectedAnswer != null ? Colors.white : null,
+              ),
+              child: const Text('Submit Answer', style: TextStyle(fontSize: 18)),
+            ),
+          if (isAnswerSubmitted)
+            ElevatedButton(
+              onPressed: onNextQuestion,
+              style: ElevatedButton.styleFrom(
+                padding: const EdgeInsets.symmetric(vertical: 16),
+                backgroundColor: selectedAnswer != null ? theme.colorScheme.primary : theme.colorScheme.onSurface.withAlpha(20),
+                foregroundColor: selectedAnswer != null ? Colors.white : null,
+              ),
+              child: Text(
+                Provider.of<QuizState>(context).currentQuestionIndex == Provider.of<QuizState>(context).questions.length - 1
+                    ? 'View Results'
+                    : 'Next Question', 
+                style: const TextStyle(fontSize: 18)
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+// New Widget for displaying Quiz Results
+class _QuizResultScreen extends StatelessWidget {
+  final int score;
+  final int totalQuestions;
+  final VoidCallback onPlayMore;
+
+  const _QuizResultScreen({
+    required this.score,
+    required this.totalQuestions,
+    required this.onPlayMore,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final percentage = (score / totalQuestions) * 100;
+    final isSuccess = percentage >= 70; // Define success as > 70%
+    
+    return Container(
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: theme.colorScheme.surface, 
+        borderRadius: const BorderRadius.only(
+          topLeft: Radius.circular(24), 
+          topRight: Radius.circular(24),
+        ),
+      ),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.all(32.0),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            // Achievement Icon/Visual
+            Icon(
+              isSuccess ? Icons.star_rate_rounded : Icons.thumb_down_rounded,
+              size: 80,
+              color: isSuccess ? Colors.amber.shade700 : Colors.red.shade400,
+            ),
+            const SizedBox(height: 20),
+            Text(
+              isSuccess ? 'Quiz Completed: Great Job!' : 'Quiz Completed: Keep Practicing!',
+              textAlign: TextAlign.center,
+              style: theme.textTheme.headlineMedium?.copyWith(
+                fontWeight: FontWeight.bold,
+                color: theme.colorScheme.onSurface,
+              ),
+            ),
+            const SizedBox(height: 30),
+            // Score Display
+            Text(
+              '$score / $totalQuestions',
+              style: theme.textTheme.displayMedium?.copyWith(
+                color: theme.colorScheme.primary,
+                fontWeight: FontWeight.w800,
+              ),
+            ),
+            Text(
+              'Correct Answers',
+              style: theme.textTheme.titleMedium,
+            ),
+            const SizedBox(height: 10),
+            Text(
+              'Score: ${percentage.toStringAsFixed(0)}%',
+              style: theme.textTheme.titleSmall,
+            ),
+            const SizedBox(height: 40),
+            // Play More Button
+            ElevatedButton(
+              onPressed: onPlayMore,
+              style: ElevatedButton.styleFrom(
+                backgroundColor: theme.colorScheme.primary,
+                foregroundColor: Colors.white,
+                padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 15),
+                shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                elevation: 6,
+              ),
+              child: const Text(
+                'Play More',
+                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+              ),
+            ),
+          ],
         ),
       ),
     );

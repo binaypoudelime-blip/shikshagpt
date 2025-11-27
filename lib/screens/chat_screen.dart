@@ -498,6 +498,11 @@ class _ChatScreenState extends State<ChatScreen> {
                       widget.onSidebarToggled(false);
                       widget.setCurrentScreen(ScreenType.flashcard);
                     },
+                    onSummarizerPressed: () {
+                      widget.onSidebarToggled(false);
+                      widget.setCurrentScreen(ScreenType.summarizer);
+                    },
+                    
                     
                     userProfile: widget.userProfile,
                     // Use the filtered list here
@@ -842,7 +847,7 @@ class _InputContainerState extends State<_InputContainer> {
         throw Exception('Audio file not found.');
       }
 
-      final uri = Uri.parse('https://shiksha-gpt.com/api/transcribe/');
+      final uri = Uri.parse('http://shiksha-gpt.com/api/transcribe/');
       final request = http.MultipartRequest('POST', uri)
         ..headers['Authorization'] = 'Bearer ${chatState.accessToken}'
         //..fields['type'] = 'audio/wav'
@@ -1036,6 +1041,7 @@ class _Sidebar extends StatelessWidget {
   final VoidCallback onSettingsPressed;
   final VoidCallback onQuizGeneratorPressed;
   final VoidCallback onFlashCardPressed;
+  final VoidCallback onSummarizerPressed;
   final UserProfile userProfile;
   final List<ChatHistoryItem> fetchedChatHistory;
   final bool isLoadingHistory;
@@ -1051,6 +1057,7 @@ class _Sidebar extends StatelessWidget {
     required this.onSettingsPressed,
     required this.onQuizGeneratorPressed,
     required this.onFlashCardPressed,
+    required this.onSummarizerPressed,
     required this.userProfile,
     required this.fetchedChatHistory,
     required this.isLoadingHistory,
@@ -1105,9 +1112,9 @@ class _Sidebar extends StatelessWidget {
                 padding: EdgeInsets.symmetric(vertical: 0,horizontal: 0),
                 children: [
                   _SidebarButton(icon: Icons.add,text: 'New Chat',onPressed: onStartNewChat,iconColor: theme.colorScheme.onSecondary,),
-                  _SidebarButton(icon: Icons.file_present, text: 'Summarizer', onPressed: () {}, iconColor: const Color.fromARGB(207, 14, 169, 236)),
-                  _SidebarButton(icon: Icons.quiz, text: 'Quiz Generator', onPressed: onQuizGeneratorPressed, iconColor: const Color.fromARGB(235, 7, 25, 223)),
-                  _SidebarButton(icon: Icons.file_copy, text: 'Flash Card', onPressed: onFlashCardPressed, iconColor: const Color.fromARGB(205, 235, 14, 135)),
+                  _SidebarButton(icon: Icons.file_present, text: 'Summarizer', onPressed: onSummarizerPressed, iconColor: Color.fromRGBO(170, 86, 212, 1)),
+                  _SidebarButton(icon: Icons.quiz, text: 'Quiz Generator', onPressed: onQuizGeneratorPressed, iconColor: Color.fromARGB(255, 193, 110, 68)),
+                  _SidebarButton(icon: Icons.file_copy, text: 'Flash Card', onPressed: onFlashCardPressed, iconColor: Color(0xFF3B82F6)),
                   const SizedBox(height: 6),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10.0),

@@ -5,7 +5,7 @@ import 'dart:convert';
 import 'dart:math';
 import 'dart:async';
 import 'package:provider/provider.dart';
-import 'package:flutter/services.dart'; // Added for HapticFeedback
+import 'package:flutter/services.dart'; 
 
 const String subjectsUrl = 'http://shiksha-gpt.com/api/subjects';
 const String topicsUrl = 'https://shiksha-gpt.com/api/subjects';
@@ -106,14 +106,15 @@ class FlashcardState with ChangeNotifier {
 
   List<Unit> _units = [];
   String? _selectedSubjectId;
-  String? _selectedSubjectName;
+  String? _selectedSubjectName; // This variable holds the subject name
   String? _selectedSubjectSlug;
   bool _isLoadingUnits = false;
   String? _unitsError;
 
   String? _selectedUnitId;
   String? _selectedUnitName;
-  int? _selectedQuestionCount;
+  // Default to 5 questions
+  int _selectedQuestionCount = 5; 
 
   List<QuizQuestion> _questions = [];
   int _currentQuestionIndex = 0;
@@ -130,11 +131,12 @@ class FlashcardState with ChangeNotifier {
 
   List<Unit> get units => _units;
   String? get selectedSubjectId => _selectedSubjectId;
+  String? get selectedSubjectName => _selectedSubjectName; 
   bool get isLoadingUnits => _isLoadingUnits;
   String? get unitsError => _unitsError;
 
   String? get selectedUnitId => _selectedUnitId;
-  int? get selectedQuestionCount => _selectedQuestionCount;
+  int get selectedQuestionCount => _selectedQuestionCount;
 
   List<QuizQuestion> get questions => _questions;
   int get currentQuestionIndex => _currentQuestionIndex;
@@ -178,9 +180,14 @@ class FlashcardState with ChangeNotifier {
   }
 
   void selectSubject(String id, String name, String slug) {
+    // Check if the subject is already selected to avoid redundant calls
+    if (_selectedSubjectId == id) return;
+    
     _selectedSubjectId = id;
     _selectedSubjectName = name;
     _selectedSubjectSlug = slug;
+    
+    // Reset unit/questions upon selecting a new subject
     _selectedUnitId = null;
     _selectedUnitName = null;
     _questions = [];
@@ -214,7 +221,7 @@ class FlashcardState with ChangeNotifier {
     notifyListeners();
   }
 
-  // Combined reset for navigation back to unit selection
+  // Combined reset for navigation back to unit selection (simplified, back to subject list)
   void goBackToUnitSelection() {
     _selectedUnitId = null;
     _selectedUnitName = null;
@@ -243,6 +250,13 @@ class FlashcardState with ChangeNotifier {
       if (response.statusCode == 200) {
         final List<dynamic> data = jsonDecode(response.body);
         _subjects = data.map((json) => Subject.fromJson(json)).toList();
+        
+        // Auto-select the first subject if none is selected
+        if (_selectedSubjectId == null && _subjects.isNotEmpty) {
+          // Use Future.microtask to delay setting the subject until after notifyListeners() runs for subject loading.
+          Future.microtask(() => selectSubject(_subjects.first.id, _subjects.first.name, _subjects.first.slug));
+        }
+        
       } else {
         throw Exception('Failed to load subjects: ${response.statusCode}');
       }
@@ -257,6 +271,7 @@ class FlashcardState with ChangeNotifier {
   Future<void> fetchUnits(String subjectId) async {
     _isLoadingUnits = true;
     _unitsError = null;
+    _units = []; // Clear units immediately
     notifyListeners();
 
     try {
@@ -267,6 +282,15 @@ class FlashcardState with ChangeNotifier {
       if (response.statusCode == 200) {
         final List<dynamic> data = jsonDecode(response.body);
         _units = data.map((json) => Unit.fromJson(json)).toList();
+        
+        // Auto-select the first unit if none is selected
+        if (_units.isNotEmpty) {
+          selectUnit(_units.first.id, _units.first.name);
+        } else {
+          _selectedUnitId = null;
+          _selectedUnitName = null;
+        }
+        
       } else {
         throw Exception('Failed to load units: ${response.statusCode}');
       }
@@ -281,9 +305,8 @@ class FlashcardState with ChangeNotifier {
   // Renamed for semantic clarity
   Future<void> generateFlashcards() async {
     if (_selectedSubjectName == null ||
-        _selectedUnitName == null ||
-        _selectedQuestionCount == null) {
-      _quizError = 'Please select a subject, unit, and number of questions.';
+        _selectedUnitName == null) {
+      _quizError = 'Please select a subject and a unit.';
       notifyListeners();
       return;
     }
@@ -356,59 +379,29 @@ class FlashcardScreen extends StatelessWidget {
               return Center(child: Text('Error: ${flashcardState.subjectsError}'));
             }
 
-            if (flashcardState.selectedSubjectId == null) {
-              return _SubjectSelection(
-                subjects: flashcardState.subjects,
-                onSubjectSelected: (id, name, slug) => flashcardState.selectSubject(id, name, slug),
-              );
-            }
-
-            if (flashcardState.selectedUnitId == null) {
-              return _UnitSelection(
-                units: flashcardState.units,
-                isLoadingUnits: flashcardState.isLoadingUnits,
-                unitsError: flashcardState.unitsError,
-                onUnitSelected: (id, name) => flashcardState.selectUnit(id, name),
-                onBack: flashcardState.goBackToSubjectSelection,
-              );
-            }
-
-            if (flashcardState.selectedQuestionCount == null) {
-              return _QuestionCountSelection(
-                onCountSelected: (count) {
-                  flashcardState.selectQuestionCount(count);
-                  flashcardState.generateFlashcards();
-                },
-                onBack: flashcardState.goBackToUnitSelection,
-              );
-            }
-
-            if (flashcardState.isLoadingQuiz) {
-              return const Center(child: CircularProgressIndicator());
-            }
-
-            if (flashcardState.quizError != null) {
-              return Center(child: Text('Error: ${flashcardState.quizError}'));
-            }
-
             if (flashcardState.questions.isNotEmpty) {
-              // Directly use the Flashcard view since there's no result screen
-              return _FlashcardView(
-                question: flashcardState.currentQuestion!,
-                onFlip: flashcardState.toggleCardFlip,
-                onNext: flashcardState.nextCard,
-                onPrev: flashcardState.prevCard,
-                isFlipped: flashcardState.isCardFlipped,
-                currentIndex: flashcardState.currentQuestionIndex,
-                totalCards: flashcardState.questions.length,
+              if (flashcardState.isLoadingQuiz) {
+                return const Center(child: CircularProgressIndicator());
+              }
+              // Display Flashcards
+              // Added vertical padding to the top of the flashcard view
+              return Padding(
+                padding: const EdgeInsets.only(top: 16.0), 
+                child: _FlashcardView(
+                  question: flashcardState.currentQuestion!,
+                  onFlip: flashcardState.toggleCardFlip,
+                  onNext: flashcardState.nextCard,
+                  onPrev: flashcardState.prevCard,
+                  isFlipped: flashcardState.isCardFlipped,
+                  currentIndex: flashcardState.currentQuestionIndex,
+                  totalCards: flashcardState.questions.length,
+                ),
               );
             }
 
-            return Center(
-              child: ElevatedButton(
-                onPressed: flashcardState.generateFlashcards,
-                child: const Text('Generate Flashcards'),
-              ),
+            // Display selection screen if subjects are loaded but no cards generated
+            return _FlashcardSelectionScreen(
+              flashcardState: flashcardState,
             );
           },
         ),
@@ -417,315 +410,348 @@ class FlashcardScreen extends StatelessWidget {
   }
 }
 
-// --- Individual Screen Widgets ---
+// --- New Unified Selection Screen ---
 
-class _SubjectSelection extends StatelessWidget {
+class _FlashcardSelectionScreen extends StatelessWidget {
+  final FlashcardState flashcardState;
+
+  const _FlashcardSelectionScreen({required this.flashcardState});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. Subject Carousel
+        _SubjectCarousel(
+          subjects: flashcardState.subjects,
+          selectedId: flashcardState.selectedSubjectId,
+          onSubjectSelected: (s) => flashcardState.selectSubject(s.id, s.name, s.slug),
+        ),
+        
+        // Increased vertical spacing between carousel and unit section
+        const SizedBox(height: 24),
+        
+        // 2. Unit List & Question Count
+        Expanded(
+          child: Container(
+            decoration: BoxDecoration(
+              color: theme.colorScheme.tertiary, 
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(24), 
+                topRight: Radius.circular(24),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Unit Selection Title
+                Padding(
+                  padding: const EdgeInsets.all(16.0),
+                  child: Text(
+                    'Select Unit from ${flashcardState.selectedSubjectName ?? 'Subject'}',
+                    style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+                  ),
+                ),
+                
+                // Unit List / Loader
+                Expanded(
+                  child: flashcardState.isLoadingUnits 
+                      ? const Center(child: CircularProgressIndicator()) 
+                      : _UnitContent(flashcardState: flashcardState),
+                ),
+                
+                // Generate Button (Always visible at the bottom)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(16.0, 16.0, 16.0, 32.0),
+                  child: ElevatedButton(
+                    onPressed: flashcardState.selectedUnitId != null
+                        ? flashcardState.generateFlashcards
+                        : null,
+                    style: ElevatedButton.styleFrom(
+                      backgroundColor: theme.colorScheme.primary,
+                      foregroundColor: Colors.white,
+                      padding: const EdgeInsets.symmetric(vertical: 15),
+                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                      elevation: 4,
+                    ),
+                    child: Text(
+                      flashcardState.isLoadingQuiz ? 'Generating...' : 'Generate ${flashcardState.selectedQuestionCount} Flashcards',
+                      style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// Separate widget to hold the Unit List and Count Selector, shown when not loading
+class _UnitContent extends StatelessWidget {
+  final FlashcardState flashcardState;
+  const _UnitContent({required this.flashcardState});
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Expanded(
+          child: _UnitList(
+            units: flashcardState.units,
+            selectedId: flashcardState.selectedUnitId,
+            onUnitSelected: (u) => flashcardState.selectUnit(u.id, u.name),
+          ),
+        ),
+        
+        // Question Count Selector
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 16.0, vertical: 8.0),
+          child: _QuestionCountSelector(
+            selectedCount: flashcardState.selectedQuestionCount,
+            onCountSelected: flashcardState.selectQuestionCount,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// --- Helper Widgets for Selection Screen ---
+
+class _SubjectCarousel extends StatelessWidget {
   final List<Subject> subjects;
-  final Function(String, String, String) onSubjectSelected;
+  final String? selectedId;
+  final ValueChanged<Subject> onSubjectSelected;
 
-  const _SubjectSelection({
+  const _SubjectCarousel({
     required this.subjects,
+    required this.selectedId,
     required this.onSubjectSelected,
   });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final random = Random();
-      final startIndex = random.nextInt(subjectColors.length);
+    // Define the primary color (blue) constants
+    final Color defaultColor = theme.colorScheme.primary; 
+
     return Container(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.tertiary, // 🔹 background color
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(24), 
-          topRight: Radius.circular(24),
-        ),
-      ),
-      
-      child: Column(
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(left: 16.0, right: 16.0, top: 26.0, bottom: 16.0),
-            child: Text(
-              'Select a Subject',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w300),
-            ),
-          ),
-          Expanded(
-            child: GridView.builder(
-              padding: const EdgeInsets.all(16),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                crossAxisSpacing: 16,
-                mainAxisSpacing: 16,
-                childAspectRatio: 1.5,
+      height: 100,
+      padding: const EdgeInsets.symmetric(vertical: 8.0),
+      child: ListView.builder(
+        scrollDirection: Axis.horizontal,
+        itemCount: subjects.length,
+        itemBuilder: (context, index) {
+          final subject = subjects[index];
+          final isSelected = subject.id == selectedId;
+          
+          // 1. Box Shadow for Selected Subject (Vibrant, all-direction glow)
+          final List<BoxShadow> glow = isSelected
+              ? [
+                  BoxShadow(
+                    color: defaultColor.withOpacity(0.8), 
+                    blurRadius: 18, // Increased blur for soft glow
+                    spreadRadius: 4,  // Increased spread for wider glow
+                  ),
+                ]
+              : [];
+          
+          // 2. Border for all subjects 
+          final border = Border.all(
+            color: defaultColor, // Use default color for all borders
+            width: isSelected ? 3.0 : 1.5,
+          );
+
+          return Padding(
+            padding: EdgeInsets.only(left: index == 0 ? 16.0 : 8.0, right: 8.0),
+            child: InkWell(
+              onTap: () => onSubjectSelected(subject),
+              borderRadius: BorderRadius.circular(12),
+              child: Container(
+                width: 120,
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  // Use surface color for the main body
+                  color: theme.colorScheme.surface, 
+                  borderRadius: BorderRadius.circular(12),
+                  border: border,
+                  boxShadow: glow, // Apply external glow only when selected
+                ),
+                child: Center(
+                  child: Text(
+                    subject.name,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 16,
+                      fontWeight: isSelected ? FontWeight.bold : FontWeight.w500,
+                      // Text color changes for contrast
+                      color: isSelected ? defaultColor : theme.colorScheme.onSurface,
+                    ),
+                  ),
+                ),
               ),
-              itemCount: subjects.length,
-              itemBuilder: (context, index) {
-                final colorIndex = (startIndex + index) % subjectColors.length;
-                final color = subjectColors[colorIndex];
-                final subject = subjects[index];
-                return Card(
-                  color: color, // optional: card color
-                  elevation: 2, // shadow for card
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: InkWell(
-                    onTap: () => onSubjectSelected(
-                      subject.id,
-                      subject.name,
-                      subject.slug,
-                    ),
-                    child: Center(
-                      child: Text(
-                        subject.name,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
             ),
-          ),
-        ],
+          );
+        },
       ),
     );
   }
 }
 
-class _UnitSelection extends StatelessWidget {
+class _UnitList extends StatelessWidget {
   final List<Unit> units;
-  final bool isLoadingUnits;
-  final String? unitsError;
-  final Function(String, String) onUnitSelected;
-  final VoidCallback onBack;
+  final String? selectedId;
+  final ValueChanged<Unit> onUnitSelected;
 
-  const _UnitSelection({
+  const _UnitList({
     required this.units,
-    required this.isLoadingUnits,
-    required this.unitsError,
+    required this.selectedId,
     required this.onUnitSelected,
-    required this.onBack,
   });
 
   @override
   Widget build(BuildContext context) {
-    
-    if (isLoadingUnits) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (unitsError != null) {
-      return Center(child: Text('Error: $unitsError'));
-    }
     final theme = Theme.of(context);
     final random = Random();
-      final startIndex = random.nextInt(subjectColors.length);
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.tertiary, // 🔹 background color
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(24), 
-          topRight: Radius.circular(24),
+    final startIndex = random.nextInt(subjectColors.length);
+
+    if (units.isEmpty) {
+      return Center(
+        child: Text(
+          'No units found for this subject.',
+          style: TextStyle(color: theme.colorScheme.onSurface.withOpacity(0.6)),
         ),
-      ),
-      child: Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 16.0, right: 16.0, top: 26.0, bottom: 16.0),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              // Center Title
-              const Text(
-                'Select a Unit',
+      );
+    }
+
+    return ListView.builder(
+      padding: const EdgeInsets.symmetric(horizontal: 16),
+      itemCount: units.length,
+      itemBuilder: (context, index) {
+        final unit = units[index];
+        final isSelected = unit.id == selectedId;
+        final colorIndex = (startIndex + index) % subjectColors.length;
+        final color = subjectColors[colorIndex];
+
+        return Card(
+          elevation: isSelected ? 4 : 1,
+          margin: const EdgeInsets.symmetric(vertical: 8),
+          //color: Colors.transparent,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(
+              color: isSelected ? theme.colorScheme.primary : theme.colorScheme.outline.withOpacity(0.3),
+            ),
+          ),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: () => onUnitSelected(unit),
+            child: ListTile(
+              leading: CircleAvatar(
+                backgroundColor: isSelected ? theme.colorScheme.primary : color,
+                child: Text(
+                  "${index + 1}", 
+                  style: const TextStyle(
+                    fontWeight: FontWeight.bold,
+                    color: Colors.white,
+                  ),
+                ),
+              ),
+              title: Text(
+                unit.name,
                 style: TextStyle(
                   fontSize: 16,
-                  fontWeight: FontWeight.w300,
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                  color: isSelected ?  theme.colorScheme.primary : theme.colorScheme.onSecondary, 
                 ),
               ),
-
-              // Left-aligned Button
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: onBack,
-                  style: TextButton.styleFrom(
-                    //backgroundColor: Colors.blue, // 🔹 background color
-                    foregroundColor: Colors.blue, // 🔹 text color
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      side: const BorderSide(color: Colors.blue, width: 1),
-                    ),
-                  ),
-                  child: const Text(
-                    'Select Subject',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+              trailing: isSelected ? Icon(Icons.check_circle, color: theme.colorScheme.primary) : null,
+            ),
           ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
-            itemCount: units.length,
-            itemBuilder: (context, index) {
-              final colorIndex = (startIndex + index) % subjectColors.length;
-              final color = subjectColors[colorIndex];
-              final unit = units[index];
-
-              return Card(
-                elevation: 2,
-                margin: const EdgeInsets.symmetric(vertical: 8),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => onUnitSelected(unit.id, unit.name),
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: color,
-                      child: Text(
-                        "${index + 1}", // SN
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                    title: Text(
-                      unit.name,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-
-      ],
-      ),
+        );
+      },
     );
   }
 }
 
-class _QuestionCountSelection extends StatelessWidget {
+class _QuestionCountSelector extends StatelessWidget {
+  final int selectedCount;
   final ValueChanged<int> onCountSelected;
-  final VoidCallback onBack;
 
-  const _QuestionCountSelection({required this.onCountSelected, required this.onBack});
+  const _QuestionCountSelector({
+    required this.selectedCount,
+    required this.onCountSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const List<int> questionCounts = [5, 10, 15, 20];
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: [
+        Text(
+          'Number of Flashcards:',
+          style: Theme.of(context).textTheme.titleMedium,
+        ),
+        Row(
+          children: questionCounts.map((count) {
+            final isSelected = count == selectedCount;
+            return Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 4.0),
+              child: _CountButton(
+                count: count,
+                isSelected: isSelected,
+                onSelected: onCountSelected,
+              ),
+            );
+          }).toList(),
+        ),
+      ],
+    );
+  }
+}
+
+class _CountButton extends StatelessWidget {
+  final int count;
+  final bool isSelected;
+  final ValueChanged<int> onSelected;
+
+  const _CountButton({
+    required this.count,
+    required this.isSelected,
+    required this.onSelected,
+  });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    const List<int> questionCounts = [5, 10, 15, 20];
-
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.tertiary, // 🔹 background color
-        borderRadius: const BorderRadius.only(
-          topLeft: Radius.circular(24), 
-          topRight: Radius.circular(24),
-        ),
-      ),
-      child:Column(
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 16.0, right: 16.0, top: 26.0, bottom: 16.0),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              // Center Title
-              const Text(
-                'Select Number of Flashcards',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w300,
-                ),
-              ),
-
-              // Left-aligned Button
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: onBack,
-                  style: TextButton.styleFrom(
-                    //backgroundColor: Colors.blue, // 🔹 background color
-                    foregroundColor: Colors.blue, // 🔹 text color
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      side: const BorderSide(color: Colors.blue, width: 1),
-                    ),
-                  ),
-                  child: const Text(
-                    'Select Unit',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+    return InkWell(
+      onTap: () => onSelected(count),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+        decoration: BoxDecoration(
+          color: isSelected ? theme.colorScheme.primary : theme.colorScheme.onPrimary,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            color: isSelected ? theme.colorScheme.primary : theme.colorScheme.outline.withOpacity(0.3),
+            width: 1,
           ),
         ),
-        Expanded(
-          child: GridView.builder(
-            padding: const EdgeInsets.all(16),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: 16,
-              mainAxisSpacing: 16,
-              childAspectRatio: 1.5,
-            ),
-            itemCount: questionCounts.length,
-            itemBuilder: (context, index) {
-              final count = questionCounts[index];
-              return Card(
-                child: InkWell(
-                  onTap: () => onCountSelected(count),
-                  child: Center(
-                    child: RichText(
-                      textAlign: TextAlign.center,
-                      text: TextSpan(
-                        style: DefaultTextStyle.of(context).style.copyWith(
-                          fontSize: 14, // base size
-                        ),
-                        children: [
-                          TextSpan(
-                            text: '$count ', // 🔹 bold count
-                            style: const TextStyle(fontWeight: FontWeight.w500,fontSize: 20),
-                          ),
-                          const TextSpan(
-                            text: 'Flashcards', // 🔹 normal
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
+        child: Text(
+          '$count',
+          style: TextStyle(
+            color: isSelected ? Colors.white : theme.colorScheme.onSurface,
+            fontWeight: FontWeight.bold,
           ),
         ),
-      ],
       ),
     );
   }

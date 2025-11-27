@@ -2,7 +2,6 @@ import 'package:flutter/material.dart';
 import 'package:http/http.dart' as http;
 import 'package:shiksha_gpt/main.dart';
 import 'dart:convert';
-import 'dart:math';
 import 'dart:async';
 import 'package:provider/provider.dart';
 import 'package:flutter/services.dart'; // Added for HapticFeedback
@@ -11,17 +10,11 @@ const String subjectsUrl = 'http://shiksha-gpt.com/api/subjects';
 const String topicsUrl = 'https://shiksha-gpt.com/api/subjects';
 const String generateQuizUrl = 'https://shiksha-gpt.com/api/generate/quiz';
 
-
-final List<Color> subjectColors = [
-  const Color.fromARGB(139, 240, 107, 67),
-  Colors.teal,
-  Colors.indigo,
-  Colors.deepPurple,
-  Colors.blue,
-  Colors.green,
-  Colors.pink,
-  Colors.cyan,
-];
+// Colors for the Subject Grid (Orange Gradient from image)
+const Color _orangeStart = Color.fromARGB(255, 193, 110, 68);
+const Color _orangeEnd = Color.fromARGB(255, 183, 122, 70);
+// Set aspect ratio to 1.0 (square) for smaller cards
+const double _subjectGridAspect = 1.0; 
 
 // Models
 class Subject {
@@ -31,7 +24,6 @@ class Subject {
 
   Subject({required this.id, required this.name, required this.slug});
 
-  // Factory constructor to handle the '_id' key from the API
   factory Subject.fromJson(Map<String, dynamic> json) {
     return Subject(
       id: json['_id'] as String,
@@ -48,7 +40,6 @@ class Unit {
 
   Unit({required this.id, required this.name, required this.slug});
 
-  // Factory constructor to handle the '_id' key from the API
   factory Unit.fromJson(Map<String, dynamic> json) {
     return Unit(
       id: json['_id'] as String,
@@ -61,7 +52,6 @@ class Unit {
 class QuizQuestion {
   final String question;
   final List<String> options;
-  // The API returns the correct option as a string index, e.g., "0"
   final String correctOptionIndex;
 
   QuizQuestion({
@@ -70,7 +60,6 @@ class QuizQuestion {
     required this.correctOptionIndex,
   });
 
-  // Factory constructor to parse the quiz question from the API response
   factory QuizQuestion.fromJson(Map<String, dynamic> json) {
     return QuizQuestion(
       question: json['question'] as String,
@@ -96,18 +85,19 @@ class QuizState with ChangeNotifier {
 
   List<Unit> _units = [];
   String? _selectedSubjectId;
-  String? _selectedSubjectName; // To be used in the final payload
+  String? _selectedSubjectName; 
   String? _selectedSubjectSlug;
   bool _isLoadingUnits = false;
   String? _unitsError;
 
   String? _selectedUnitId;
-  String? _selectedUnitName; // To be used in the final payload
-  int? _selectedQuestionCount;
+  String? _selectedUnitName; 
+  // Default question count to 5
+  int _selectedQuestionCount = 5; 
 
   List<QuizQuestion> _questions = [];
   int _currentQuestionIndex = 0;
-  String? _selectedAnswer; // This will hold the text of the selected option
+  String? _selectedAnswer; 
   bool _isAnswerSubmitted = false;
   bool _isLoadingQuiz = false;
   String? _quizError;
@@ -120,14 +110,15 @@ class QuizState with ChangeNotifier {
   List<Subject> get subjects => _subjects;
   bool get isLoadingSubjects => _isLoadingSubjects;
   String? get subjectsError => _subjectsError;
-
+  
   List<Unit> get units => _units;
   String? get selectedSubjectId => _selectedSubjectId;
+  String? get selectedSubjectName => _selectedSubjectName;
   bool get isLoadingUnits => _isLoadingUnits;
   String? get unitsError => _unitsError;
 
   String? get selectedUnitId => _selectedUnitId;
-  int? get selectedQuestionCount => _selectedQuestionCount;
+  int get selectedQuestionCount => _selectedQuestionCount; // Updated getter type
 
   List<QuizQuestion> get questions => _questions;
   int get currentQuestionIndex => _currentQuestionIndex;
@@ -146,15 +137,18 @@ class QuizState with ChangeNotifier {
 
   // --- Actions ---
   void selectSubject(String id, String name, String slug) {
+    if (_selectedSubjectId == id) return;
+    
     _selectedSubjectId = id;
     _selectedSubjectName = name;
     _selectedSubjectSlug = slug;
+    
     _selectedUnitId = null;
     _selectedUnitName = null;
     _questions = [];
     _currentQuestionIndex = 0;
-    _score = 0; // Reset score on new subject selection
-    _isQuizFinished = false; // Reset finish status
+    _score = 0; 
+    _isQuizFinished = false; 
     notifyListeners();
     fetchUnits(id);
   }
@@ -179,7 +173,7 @@ class QuizState with ChangeNotifier {
     if (_selectedAnswer != null && !_isAnswerSubmitted) {
       final currentQ = currentQuestion!;
       final int correctIndex = int.tryParse(currentQ.correctOptionIndex) ?? -1;
-      final String correctOption = correctIndex >= 0 && correctIndex < currentQ.options.length ? currentQ.options[correctIndex] : '';
+      final String correctOption = correctIndex >= 0 && currentQ.options.length > correctIndex ? currentQ.options[correctIndex] : '';
 
       // Score Calculation
       if (_selectedAnswer == correctOption) {
@@ -198,26 +192,30 @@ class QuizState with ChangeNotifier {
       _isAnswerSubmitted = false;
       notifyListeners();
     } else {
-      // Quiz finished logic
       _isQuizFinished = true;
-      HapticFeedback.heavyImpact(); // Achievement/Completion feedback
+      HapticFeedback.heavyImpact(); 
       notifyListeners();
     }
   }
 
+  // Combined reset for navigation back to selection screen
   void goBackToSubjectSelection() {
     _selectedSubjectId = null;
     _selectedSubjectName = null;
     _selectedSubjectSlug = null;
     _selectedUnitId = null;
     _selectedUnitName = null;
+    _selectedQuestionCount = 5; // Reset to default 5
     _questions = [];
     _currentQuestionIndex = 0;
     _score = 0;
     _isQuizFinished = false;
     notifyListeners();
+    // Refetch subjects to auto-select/refresh the list on return
+    fetchSubjects();
   }
 
+  // Fallback function, currently unused in the unified screen but kept for consistency
   void goBackToUnitSelection() {
     _selectedUnitId = null;
     _selectedUnitName = null;
@@ -247,6 +245,13 @@ class QuizState with ChangeNotifier {
       if (response.statusCode == 200) {
         final List<dynamic> data = jsonDecode(response.body);
         _subjects = data.map((json) => Subject.fromJson(json)).toList();
+        
+        if (_selectedSubjectId == null && _subjects.isNotEmpty) {
+          // Auto-select the first subject immediately for UI consistency
+          final firstSubject = _subjects.first;
+          Future.microtask(() => selectSubject(firstSubject.id, firstSubject.name, firstSubject.slug));
+        }
+        
       } else {
         throw Exception('Failed to load subjects: ${response.statusCode}');
       }
@@ -261,10 +266,10 @@ class QuizState with ChangeNotifier {
   Future<void> fetchUnits(String subjectId) async {
     _isLoadingUnits = true;
     _unitsError = null;
+    _units = []; // Clear units immediately
     notifyListeners();
 
     try {
-      // Corrected URL to use 'topics' endpoint as per the API doc
       final response = await http.get(
         Uri.parse('$topicsUrl/$subjectId/topics'),
         headers: {'Authorization': 'Bearer $accessToken'},
@@ -272,6 +277,15 @@ class QuizState with ChangeNotifier {
       if (response.statusCode == 200) {
         final List<dynamic> data = jsonDecode(response.body);
         _units = data.map((json) => Unit.fromJson(json)).toList();
+        
+        // Auto-select the first unit
+        if (_units.isNotEmpty) {
+          selectUnit(_units.first.id, _units.first.name);
+        } else {
+          _selectedUnitId = null;
+          _selectedUnitName = null;
+        }
+        
       } else {
         throw Exception('Failed to load units: ${response.statusCode}');
       }
@@ -296,13 +310,12 @@ class QuizState with ChangeNotifier {
     _quizError = null;
     _questions = [];
     _currentQuestionIndex = 0;
-    _score = 0; // Reset score before generating a new quiz
-    _isQuizFinished = false; // Reset status
+    _score = 0; 
+    _isQuizFinished = false; 
     _selectedAnswer = null;
     _isAnswerSubmitted = false;
     notifyListeners();
 
-    // Corrected payload keys to match the provided API specification
     final payload = {
       'subject': _selectedSubjectName,
       'unit': _selectedUnitName,
@@ -321,7 +334,6 @@ class QuizState with ChangeNotifier {
 
       if (response.statusCode == 200) {
         final data = jsonDecode(response.body);
-        // Correctly parse the list from the 'response' key
         final List<dynamic> quizData = data['response'];
         _questions = quizData.map((json) => QuizQuestion.fromJson(json)).toList();
       } else {
@@ -345,16 +357,25 @@ class QuizGeneratorScreen extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
+    // Ensure the entire scaffold uses the dark theme surface color
+    final theme = Theme.of(context);
+    
     return ChangeNotifierProvider(
       create: (_) => QuizState(accessToken: accessToken, userId: userProfile.id),
       child: Scaffold(
+        backgroundColor: theme.colorScheme.surface,
         appBar: AppBar(
+          backgroundColor: theme.colorScheme.surface,
+          elevation: 0,
           leading: IconButton(
             icon: const Icon(Icons.arrow_back),
             onPressed: onBack,
+            color: theme.colorScheme.onSurface,
           ),
-          title: const Text('Quiz Generator', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-          
+          title: Text(
+            'Quiz Generator', 
+            style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold, color: theme.colorScheme.onSurface)
+          ),
         ),
         body: Consumer<QuizState>(
           builder: (context, quizState, child) {
@@ -362,46 +383,14 @@ class QuizGeneratorScreen extends StatelessWidget {
               return const Center(child: CircularProgressIndicator());
             }
             if (quizState.subjectsError != null) {
-              return Center(child: Text('Error: ${quizState.subjectsError}'));
+              return Center(child: Text('Error: ${quizState.subjectsError}', style: TextStyle(color: Colors.red)));
             }
 
-            if (quizState.selectedSubjectId == null) {
-              return _SubjectSelection(
-                subjects: quizState.subjects,
-                onSubjectSelected: (id, name, slug) => quizState.selectSubject(id, name, slug),
-              );
-            }
-
-            if (quizState.selectedUnitId == null) {
-              return _UnitSelection(
-                units: quizState.units,
-                isLoadingUnits: quizState.isLoadingUnits,
-                unitsError: quizState.unitsError,
-                onUnitSelected: (id, name) => quizState.selectUnit(id, name),
-                onBack: quizState.goBackToSubjectSelection,
-              );
-            }
-
-            if (quizState.selectedQuestionCount == null) {
-              return _QuestionCountSelection(
-                onCountSelected: (count) {
-                  quizState.selectQuestionCount(count);
-                  quizState.generateQuiz();
-                },
-                onBack: quizState.goBackToUnitSelection,
-              );
-            }
-
-            if (quizState.isLoadingQuiz) {
-              return const Center(child: CircularProgressIndicator());
-            }
-
-            if (quizState.quizError != null) {
-              return Center(child: Text('Error: ${quizState.quizError}'));
-            }
-
+            // If a quiz has been generated, manage the playing/result flow
             if (quizState.questions.isNotEmpty) {
-              // Check if quiz is finished to show results
+              if (quizState.isLoadingQuiz) {
+                return const Center(child: CircularProgressIndicator());
+              }
               if (quizState.isQuizFinished) {
                 return _QuizResultScreen(
                   score: quizState.score,
@@ -409,8 +398,6 @@ class QuizGeneratorScreen extends StatelessWidget {
                   onPlayMore: quizState.goBackToSubjectSelection,
                 );
               }
-              
-              // If not finished, show current question
               return _QuizView(
                 question: quizState.currentQuestion!,
                 onAnswerSelected: quizState.selectAnswer,
@@ -421,11 +408,9 @@ class QuizGeneratorScreen extends StatelessWidget {
               );
             }
 
-            return Center(
-              child: ElevatedButton(
-                onPressed: quizState.generateQuiz,
-                child: const Text('Generate Quiz'),
-              ),
+            // Otherwise, show the selection screen
+            return _QuizSelectionScreen(
+              quizState: quizState,
             );
           },
         ),
@@ -434,319 +419,365 @@ class QuizGeneratorScreen extends StatelessWidget {
   }
 }
 
-// --- Individual Screen Widgets (Stateless for better performance) ---
+// --- New Unified Selection Screen ---
 
-class _SubjectSelection extends StatelessWidget {
+class _QuizSelectionScreen extends StatelessWidget {
+  final QuizState quizState;
+
+  const _QuizSelectionScreen({required this.quizState});
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // 1. Subject Grid (3x2 layout, scrollable)
+        SizedBox(
+          height: 250, // Fixed height for 3x2 subject grid (adjust as needed)
+          child: Padding(
+            padding: const EdgeInsets.all(16.0),
+            child: _SubjectGrid(
+              subjects: quizState.subjects,
+              selectedId: quizState.selectedSubjectId,
+              onSubjectSelected: (s) => quizState.selectSubject(s.id, s.name, s.slug),
+            ),
+          ),
+        ),
+        
+        const SizedBox(height: 16),
+        
+        // 2. Units, Count, and Generate Button Section
+        Expanded(
+          child: Container(
+            padding: const EdgeInsets.all(16.0),
+            decoration: BoxDecoration(
+              color: theme.colorScheme.secondary, // Darker background for the selection area
+              borderRadius: const BorderRadius.only(
+                topLeft: Radius.circular(24), 
+                topRight: Radius.circular(24),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Unit Selection Title
+                Text(
+                  'Select Units:',
+                  style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600, color: theme.colorScheme.onSecondary),
+                ),
+                Text(
+                  quizState.selectedSubjectName ?? 'Select a Subject',
+                  style: theme.textTheme.titleSmall?.copyWith(color: theme.colorScheme.onSecondary.withOpacity(0.7)),
+                ),
+                
+                const SizedBox(height: 16),
+
+                // Unit List / Loader (3x3 grid, scrollable)
+                Expanded(
+                  child: quizState.isLoadingUnits 
+                      ? const Center(child: CircularProgressIndicator()) 
+                      : _UnitSelector(
+                          units: quizState.units,
+                          selectedId: quizState.selectedUnitId,
+                          onUnitSelected: (u) => quizState.selectUnit(u.id, u.name),
+                        ),
+                ),
+
+                const SizedBox(height: 16),
+                
+                // Question Count Selector
+                Text(
+                  'Number of Questions:',
+                  style: theme.textTheme.titleLarge?.copyWith(fontWeight: FontWeight.w600, color: theme.colorScheme.onSecondary),
+                ),
+                const SizedBox(height: 10),
+
+                _QuestionCountSelector(
+                  selectedCount: quizState.selectedQuestionCount,
+                  onCountSelected: quizState.selectQuestionCount,
+                ),
+                
+                const SizedBox(height: 32),
+                
+                // Generate Button
+                ElevatedButton(
+                  onPressed: quizState.selectedUnitId != null
+                      ? quizState.generateQuiz
+                      : null,
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: _orangeEnd, // Use strong orange for primary action
+                    foregroundColor: Colors.white,
+                    padding: const EdgeInsets.symmetric(vertical: 18),
+                    shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                    elevation: 4,
+                  ),
+                  child: Text(
+                    quizState.isLoadingQuiz ? 'Generating Quiz...' : 'START QUIZ',
+                    style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                  ),
+                ),
+                // Add space below the Start Quiz button
+                const SizedBox(height: 16),
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+// --- Subject Grid Widget (3x2) ---
+
+class _SubjectGrid extends StatelessWidget {
   final List<Subject> subjects;
-  final Function(String, String, String) onSubjectSelected;
+  final String? selectedId;
+  final ValueChanged<Subject> onSubjectSelected;
 
-  const _SubjectSelection({
+  const _SubjectGrid({
     required this.subjects,
+    required this.selectedId,
     required this.onSubjectSelected,
   });
 
   @override
   Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    final random = Random();
-      final startIndex = random.nextInt(subjectColors.length);
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.tertiary, // 🔹 background color
-        borderRadius: BorderRadius.only(
-          topLeft: Radius.circular(24), 
-          topRight: Radius.circular(24),
-        ),
+    final Color activeGlowColor = _orangeEnd; 
+
+    return GridView.builder(
+      // Enable scrolling for subjects
+      shrinkWrap: true,
+      physics: const AlwaysScrollableScrollPhysics(),
+      gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+        // 3 subjects per row
+        crossAxisCount: 3,
+        crossAxisSpacing: 12,
+        mainAxisSpacing: 12,
+        childAspectRatio: _subjectGridAspect, 
       ),
-      
-      child: Column(
-        children: [
-          const Padding(
-            padding: EdgeInsets.only(left: 16.0, right: 16.0, top: 26.0, bottom: 16.0),
-            child: Text(
-              'Select a Subject',
-              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w300),
+      itemCount: subjects.length,
+      itemBuilder: (context, index) {
+        final subject = subjects[index];
+        final isSelected = subject.id == selectedId;
+
+        final List<BoxShadow> glow = isSelected
+            ? [
+                BoxShadow(
+                  color: activeGlowColor,
+                  blurRadius: 5, // Increased blur for softer glow
+                  spreadRadius: 2, // Positive spread for outward glow
+                ),
+              ]
+            : [];
+        
+        // Border: Orange for all, thicker/thinner based on selection
+        final border = Border.all(
+          color: activeGlowColor,
+          width: isSelected ? 3.0 : 1.0,
+        );
+        
+        // Background color logic based on selection
+        final Color? internalColor = isSelected ? null : Colors.transparent;
+        final Gradient? internalGradient = isSelected 
+            ? const LinearGradient(
+                colors: [_orangeStart, _orangeEnd],
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+              ) 
+            : null;
+
+
+        return InkWell(
+          onTap: () => onSubjectSelected(subject),
+          borderRadius: BorderRadius.circular(12),
+          child: Container(
+            decoration: BoxDecoration(
+              color: internalColor, // Only set color if not selected (transparent)
+              gradient: internalGradient, // Apply gradient only if selected
+              borderRadius: BorderRadius.circular(12),
+              border: border,
+              boxShadow: glow, // Apply external glow only when selected
             ),
-          ),
-          Expanded(
-            child: GridView.builder(
-              padding: const EdgeInsets.all(16),
-              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-                crossAxisCount: 2,
-                crossAxisSpacing: 16,
-                mainAxisSpacing: 16,
-                childAspectRatio: 1.5,
+            child: Center(
+              child: Text(
+                subject.name,
+                textAlign: TextAlign.center,
+                style: TextStyle(
+                  fontSize: 14, 
+                  fontWeight: FontWeight.bold,
+                  color: isSelected ? Colors.white : activeGlowColor, // Text color is white if filled, orange if just border
+                ),
               ),
-              itemCount: subjects.length,
-              itemBuilder: (context, index) {
-                final colorIndex = (startIndex + index) % subjectColors.length;
-                final color = subjectColors[colorIndex];
-                final subject = subjects[index];
-                return Card(
-                  color: color, // optional: card color
-                  elevation: 2, // shadow for card
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: InkWell(
-                    onTap: () => onSubjectSelected(
-                      subject.id,
-                      subject.name,
-                      subject.slug,
-                    ),
-                    child: Center(
-                      child: Text(
-                        subject.name,
-                        textAlign: TextAlign.center,
-                        style: const TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.w500,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                  ),
-                );
-              },
             ),
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
 
-class _UnitSelection extends StatelessWidget {
-  final List<Unit> units;
-  final bool isLoadingUnits;
-  final String? unitsError;
-  final Function(String, String) onUnitSelected;
-  final VoidCallback onBack;
+// --- Unit Selector Widget (3x3 Grid) ---
 
-  const _UnitSelection({
+class _UnitSelector extends StatelessWidget {
+  final List<Unit> units;
+  final String? selectedId;
+  final ValueChanged<Unit> onUnitSelected;
+
+  const _UnitSelector({
     required this.units,
-    required this.isLoadingUnits,
-    required this.unitsError,
+    required this.selectedId,
     required this.onUnitSelected,
-    required this.onBack,
   });
 
   @override
   Widget build(BuildContext context) {
-    
-    if (isLoadingUnits) {
-      return const Center(child: CircularProgressIndicator());
-    }
-    if (unitsError != null) {
-      return Center(child: Text('Error: $unitsError'));
-    }
     final theme = Theme.of(context);
-    final random = Random();
-      final startIndex = random.nextInt(subjectColors.length);
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.tertiary, // 🔹 background color
-        borderRadius: BorderRadius.only(
-          topLeft: Radius.circular(24), 
-          topRight: Radius.circular(24),
+    final Color activeColor = _orangeEnd; 
+    
+    if (units.isEmpty) {
+      return Center(
+        child: Text(
+          'No units found for this subject.',
+          style: TextStyle(color: theme.colorScheme.onSecondary.withOpacity(0.6)),
         ),
+      );
+    }
+
+    // Use GridView.builder for 3x3 layout with scrolling
+    return GridView.builder(
+      padding: EdgeInsets.zero,
+      itemCount: units.length,
+      // Enable scrolling if more than 9 units
+      shrinkWrap: true,
+      physics: const ClampingScrollPhysics(), // Allow scrolling within the Expanded region
+      gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+        // 3 units per row
+        crossAxisCount: 3, 
+        crossAxisSpacing: 10.0, 
+        mainAxisSpacing: 10.0, 
+        childAspectRatio: 2.0, // Wider cards to accommodate names
       ),
-      child: Column(
-      children: [
-        Padding(
-          padding: EdgeInsets.only(left: 16.0, right: 16.0, top: 26.0, bottom: 16.0),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              // Center Title
-              const Text(
-                'Select a Unit',
+      itemBuilder: (context, index) {
+        final unit = units[index];
+        final isSelected = unit.id == selectedId;
+
+        return InkWell(
+          onTap: () => onUnitSelected(unit),
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            decoration: BoxDecoration(
+              color: isSelected ? activeColor.withOpacity(0.15) : Colors.transparent, 
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: isSelected ? activeColor : theme.colorScheme.onSecondary.withOpacity(0.4), 
+                width: isSelected ? 2 : 1,
+              ),
+            ),
+            child: Center(
+              child: Text(
+                unit.name,
+                textAlign: TextAlign.center,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
                 style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w300,
+                  color: isSelected ? activeColor : theme.colorScheme.onSecondary, 
+                  fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+                  fontSize: 14,
                 ),
               ),
-
-              // Left-aligned Button
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: onBack,
-                  style: TextButton.styleFrom(
-                    //backgroundColor: Colors.blue, // 🔹 background color
-                    foregroundColor: Colors.blue, // 🔹 text color
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      side: const BorderSide(color: Colors.blue, width: 1),
-                    ),
-                  ),
-                  child: const Text(
-                    'Select Subject',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+            ),
           ),
-        ),
-        Expanded(
-          child: ListView.builder(
-            padding: const EdgeInsets.only(left: 16, right: 16, bottom: 16),
-            itemCount: units.length,
-            itemBuilder: (context, index) {
-              final colorIndex = (startIndex + index) % subjectColors.length;
-              final color = subjectColors[colorIndex];
-              final unit = units[index];
-
-              return Card(
-                elevation: 2,
-                margin: const EdgeInsets.symmetric(vertical: 8),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-                child: InkWell(
-                  borderRadius: BorderRadius.circular(12),
-                  onTap: () => onUnitSelected(unit.id, unit.name),
-                  child: ListTile(
-                    leading: CircleAvatar(
-                      backgroundColor: color,
-                      child: Text(
-                        "${index + 1}", // SN
-                        style: const TextStyle(
-                          fontWeight: FontWeight.bold,
-                          color: Colors.white,
-                        ),
-                      ),
-                    ),
-                    title: Text(
-                      unit.name,
-                      style: const TextStyle(
-                        fontSize: 16,
-                        fontWeight: FontWeight.w600,
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
-
-      ],
-      ),
+        );
+      },
     );
   }
 }
 
-class _QuestionCountSelection extends StatelessWidget {
-  final ValueChanged<int> onCountSelected;
-  final VoidCallback onBack;
+// --- Question Count Selector Widget (Horizontal Row) ---
 
-  const _QuestionCountSelection({required this.onCountSelected, required this.onBack});
+class _QuestionCountSelector extends StatelessWidget {
+  final int selectedCount;
+  final ValueChanged<int> onCountSelected;
+
+  const _QuestionCountSelector({
+    required this.selectedCount,
+    required this.onCountSelected,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    const List<int> questionCounts = [5, 10, 15, 20];
+    
+    return Row(
+      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+      children: questionCounts.map((count) {
+        final isSelected = count == selectedCount;
+        return Expanded(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 4.0),
+            child: _CountButton(
+              count: count,
+              isSelected: isSelected,
+              onSelected: onCountSelected,
+            ),
+          ),
+        );
+      }).toList(),
+    );
+  }
+}
+
+class _CountButton extends StatelessWidget {
+  final int count;
+  final bool isSelected;
+  final ValueChanged<int> onSelected;
+
+  const _CountButton({
+    required this.count,
+    required this.isSelected,
+    required this.onSelected,
+  });
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    const List<int> questionCounts = [5, 10, 15, 20];
+    final Color activeColor = _orangeEnd; // Use orange for active count
 
-    return Container(
-      decoration: BoxDecoration(
-        color: theme.colorScheme.tertiary, // 🔹 background color
-        borderRadius: BorderRadius.only(
-          topLeft: Radius.circular(24), 
-          topRight: Radius.circular(24),
-        ),
-      ),
-      child:Column(
-      children: [
-        Padding(
-          padding: EdgeInsets.only(left: 16.0, right: 16.0, top: 26.0, bottom: 16.0),
-          child: Stack(
-            alignment: Alignment.center,
-            children: [
-              // Center Title
-              const Text(
-                'Select Number of Questions',
-                style: TextStyle(
-                  fontSize: 16,
-                  fontWeight: FontWeight.w300,
-                ),
-              ),
-
-              // Left-aligned Button
-              Align(
-                alignment: Alignment.centerLeft,
-                child: TextButton(
-                  onPressed: onBack,
-                  style: TextButton.styleFrom(
-                    //backgroundColor: Colors.blue, // 🔹 background color
-                    foregroundColor: Colors.blue, // 🔹 text color
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                    shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8),
-                      side: const BorderSide(color: Colors.blue, width: 1),
-                    ),
-                  ),
-                  child: const Text(
-                    'Select Unit',
-                    style: TextStyle(
-                      fontSize: 12,
-                      fontWeight: FontWeight.w400,
-                    ),
-                  ),
-                ),
-              ),
-            ],
+    return InkWell(
+      onTap: () => onSelected(count),
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(
+          // Use orange for selected count background
+          color: isSelected ? activeColor : theme.colorScheme.secondary, 
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(
+            // Use orange for selected count border
+            color: activeColor.withOpacity(isSelected ? 1.0 : 0.4),
+            width: isSelected ? 2 : 1,
           ),
         ),
-        Expanded(
-          child: GridView.builder(
-            padding: const EdgeInsets.all(16),
-            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: 2,
-              crossAxisSpacing: 16,
-              mainAxisSpacing: 16,
-              childAspectRatio: 1.5,
+        child: Center(
+          child: Text(
+            '$count',
+            style: TextStyle(
+              // Use white text for contrast on orange background, default for others
+              color: isSelected ? Colors.white : theme.colorScheme.onSecondary, 
+              fontWeight: FontWeight.bold,
+              fontSize: 16,
             ),
-            itemCount: questionCounts.length,
-            itemBuilder: (context, index) {
-              final count = questionCounts[index];
-              return Card(
-                child: InkWell(
-                  onTap: () => onCountSelected(count),
-                  child: Center(
-                    child: RichText(
-                      textAlign: TextAlign.center,
-                      text: TextSpan(
-                        style: DefaultTextStyle.of(context).style.copyWith(
-                          fontSize: 14, // base size
-                        ),
-                        children: [
-                          TextSpan(
-                            text: '$count ', // 🔹 bold count
-                            style: const TextStyle(fontWeight: FontWeight.w500,fontSize: 20),
-                          ),
-                          const TextSpan(
-                            text: 'Questions', // 🔹 normal
-                          ),
-                        ],
-                      ),
-                    ),
-                  ),
-                ),
-              );
-            },
           ),
         ),
-      ],
       ),
     );
   }
 }
+
+// --- Quiz View and Result Screens (Reused from previous context) ---
 
 class _QuizView extends StatelessWidget {
   final QuizQuestion question;
@@ -765,9 +796,7 @@ class _QuizView extends StatelessWidget {
     required this.isAnswerSubmitted,
   });
 
-  // Correctly determines the color of the option card
   Color _getOptionColor(String option, ThemeData theme) {
-    // If the answer hasn't been submitted, all options are transparent
     if (!isAnswerSubmitted) {
       return theme.colorScheme.surface;
     }
@@ -775,18 +804,15 @@ class _QuizView extends StatelessWidget {
     final int correctIndex = int.tryParse(question.correctOptionIndex) ?? -1;
     final int selectedIndex = question.options.indexOf(selectedAnswer ?? '');
 
-    // Check if the current option being built is the correct answer
     if (question.options.indexOf(option) == correctIndex) {
       return Colors.green.withAlpha(31);
     }
-    // Check if the current option being built is the selected but incorrect answer
     if (question.options.indexOf(option) == selectedIndex) {
       return Colors.red.withAlpha(31);
     }
     return Colors.transparent;
   }
 
-  // Correctly determines the text color of the option
   Color _getOptionTextColor(String option, ThemeData theme) {
     if (!isAnswerSubmitted) {
       return theme.colorScheme.onSurface;
@@ -806,6 +832,8 @@ class _QuizView extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
+    final Color activeColor = _orangeEnd; // Use orange for quiz view elements
+
     return Padding(
       padding: const EdgeInsets.only(left: 16.0, right: 16.0, top: 16.0,bottom: 35.0),
       child: Column(
@@ -813,10 +841,10 @@ class _QuizView extends StatelessWidget {
         children: [
           Card(
             elevation: 4,
-            shadowColor: theme.colorScheme.primary,
+            shadowColor: activeColor, // Orange shadow for question card
             shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16), 
               side: BorderSide(
-                color: theme.colorScheme.primary.withOpacity(0.5), // 🔹 Outline color
+                color: activeColor.withOpacity(0.5), // Orange border for question card
               ),
             ),
             child: Padding(
@@ -848,8 +876,9 @@ class _QuizView extends StatelessWidget {
                         RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(12),
                           side: BorderSide(
+                            // Orange border for selected answer
                             color: selectedAnswer == option
-                                ? theme.colorScheme.primary
+                                ? activeColor
                                 : theme.colorScheme.outline,
                           ),
                         ),
@@ -873,7 +902,8 @@ class _QuizView extends StatelessWidget {
               onPressed: selectedAnswer != null ? onAnswerSubmitted : null,
               style: ElevatedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 16),
-                backgroundColor: selectedAnswer != null ? theme.colorScheme.primary : theme.colorScheme.onSurface.withAlpha(20),
+                // Orange background for submit button
+                backgroundColor: selectedAnswer != null ? activeColor : theme.colorScheme.onSurface.withAlpha(20),
                 foregroundColor: selectedAnswer != null ? Colors.white : null,
               ),
               child: const Text('Submit Answer', style: TextStyle(fontSize: 18)),
@@ -883,8 +913,9 @@ class _QuizView extends StatelessWidget {
               onPressed: onNextQuestion,
               style: ElevatedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 16),
-                backgroundColor: selectedAnswer != null ? theme.colorScheme.primary : theme.colorScheme.onSurface.withAlpha(20),
-                foregroundColor: selectedAnswer != null ? Colors.white : null,
+                // Orange background for next question button
+                backgroundColor: activeColor,
+                foregroundColor: Colors.white,
               ),
               child: Text(
                 Provider.of<QuizState>(context).currentQuestionIndex == Provider.of<QuizState>(context).questions.length - 1
@@ -899,7 +930,6 @@ class _QuizView extends StatelessWidget {
   }
 }
 
-// New Widget for displaying Quiz Results
 class _QuizResultScreen extends StatelessWidget {
   final int score;
   final int totalQuestions;
@@ -915,7 +945,8 @@ class _QuizResultScreen extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final percentage = (score / totalQuestions) * 100;
-    final isSuccess = percentage >= 70; // Define success as > 70%
+    final isSuccess = percentage >= 70; 
+    final Color activeColor = _orangeEnd; // Use orange for results screen elements
     
     return Container(
       alignment: Alignment.center,
@@ -931,7 +962,6 @@ class _QuizResultScreen extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            // Achievement Icon/Visual
             Icon(
               isSuccess ? Icons.star_rate_rounded : Icons.thumb_down_rounded,
               size: 80,
@@ -947,11 +977,10 @@ class _QuizResultScreen extends StatelessWidget {
               ),
             ),
             const SizedBox(height: 30),
-            // Score Display
             Text(
               '$score / $totalQuestions',
               style: theme.textTheme.displayMedium?.copyWith(
-                color: theme.colorScheme.primary,
+                color: activeColor, // Orange score color
                 fontWeight: FontWeight.w800,
               ),
             ),
@@ -965,11 +994,10 @@ class _QuizResultScreen extends StatelessWidget {
               style: theme.textTheme.titleSmall,
             ),
             const SizedBox(height: 40),
-            // Play More Button
             ElevatedButton(
               onPressed: onPlayMore,
               style: ElevatedButton.styleFrom(
-                backgroundColor: theme.colorScheme.primary,
+                backgroundColor: activeColor, // Orange Play More button
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(horizontal: 40, vertical: 15),
                 shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -980,6 +1008,8 @@ class _QuizResultScreen extends StatelessWidget {
                 style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
               ),
             ),
+            // Added space below the Play More button
+            const SizedBox(height: 16),
           ],
         ),
       ),

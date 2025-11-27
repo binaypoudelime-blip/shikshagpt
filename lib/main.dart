@@ -9,9 +9,10 @@ import 'package:shiksha_gpt/screens/chat_screen.dart';
 import 'package:shiksha_gpt/screens/settings_screen.dart';
 import 'package:shiksha_gpt/screens/quiz_generator_screen.dart';
 import 'package:shiksha_gpt/screens/flashcard_screen.dart';
+import 'package:shiksha_gpt/screens/summarizer_screen.dart'; // Import the new summarizer screen
 
 // Define the possible screen types
-enum ScreenType { splash, login, chat, settings, quizGenerator, flashcard }
+enum ScreenType { splash, login, chat, settings, quizGenerator, flashcard, summarizer }
 
 enum ThemeType { light, dark }
 
@@ -87,6 +88,7 @@ ThemeData lightThemeData = ThemeData(
     surface: Color.fromARGB(255, 247, 246, 246),
     onSurface: Color(0xFF151515),
     tertiary:  Color.fromARGB(223, 233, 236, 243),
+    
   ),
 );
 
@@ -137,6 +139,9 @@ class _MyAppState extends State<MyApp> {
   ThemeType? _theme;
   String? _accessToken;
   UserProfile? _userProfile;
+
+  // 3. Dynamic widget to hold the summary display or any sub-screen content
+  Widget? _dynamicWidget;
 
   // State variables for LoginScreen
   String _school = '';
@@ -200,6 +205,7 @@ class _MyAppState extends State<MyApp> {
         _username = '';
         _password = '';
         _userProfile = null;
+        _dynamicWidget = null; // Clear dynamic widget state
       });
     } catch (e) {
       debugPrint('Failed to remove token: $e');
@@ -229,8 +235,18 @@ class _MyAppState extends State<MyApp> {
     setState(() {
       _currentScreen = ScreenType.chat;
       _isSidebarOpen = true;
+      _dynamicWidget = null; // Clear dynamic widget state
     });
   }
+
+  // Function to handle navigation to the dynamic summary display screen
+  // void _setCurrentContentWidget(Widget newWidget) {
+  //   setState(() {
+  //     _dynamicWidget = newWidget;
+  //     _currentScreen = ScreenType.chat; // Ensure we are on the chat screen route
+  //   });
+  // }
+
 
   Widget _renderScreen() {
     switch (_currentScreen) {
@@ -250,6 +266,10 @@ class _MyAppState extends State<MyApp> {
         );
       case ScreenType.chat:
         if (_accessToken != null && _userProfile != null) {
+          // If a dynamic widget (like SummaryDisplayScreen) is set, show it instead of the default ChatScreen
+          if (_dynamicWidget != null) {
+            return _dynamicWidget!;
+          }
           return ChatScreen(
             isSidebarOpen: _isSidebarOpen,
             onSidebarToggled: (isOpen) => setState(() => _isSidebarOpen = isOpen),
@@ -269,6 +289,7 @@ class _MyAppState extends State<MyApp> {
           accessToken: _accessToken,
         );
       case ScreenType.quizGenerator:
+        // Pass the required accessToken and userProfile to the QuizGeneratorScreen
         if (_accessToken != null && _userProfile != null) {
           return QuizGeneratorScreen(
             onBack: () => setState(() => _currentScreen = ScreenType.chat),
@@ -278,12 +299,23 @@ class _MyAppState extends State<MyApp> {
         } else {
           return const SizedBox.shrink();
         }
-        case ScreenType.flashcard:
+      case ScreenType.flashcard:
         if (_accessToken != null && _userProfile != null) {
           return FlashcardScreen(
             onBack: () => setState(() => _currentScreen = ScreenType.chat),
             accessToken: _accessToken!,
             userProfile: _userProfile!,
+          );
+        } else {
+          return const SizedBox.shrink();
+        }
+      case ScreenType.summarizer:
+        if (_accessToken != null && _userProfile != null) {
+          return SummarizerScreen(
+            onBack: () => setState(() => _currentScreen = ScreenType.chat),
+            accessToken: _accessToken!,
+            userProfile: _userProfile!,
+            //setCurrentWidget: _setCurrentContentWidget, // Pass the dynamic navigation function
           );
         } else {
           return const SizedBox.shrink();
