@@ -502,7 +502,10 @@ class _ChatScreenState extends State<ChatScreen> {
                       widget.onSidebarToggled(false);
                       widget.setCurrentScreen(ScreenType.summarizer);
                     },
-                    
+                    onExplainerPressed: () {
+                      widget.onSidebarToggled(false);
+                      widget.setCurrentScreen(ScreenType.explainer);
+                    },
                     
                     userProfile: widget.userProfile,
                     // Use the filtered list here
@@ -1041,6 +1044,7 @@ class _Sidebar extends StatelessWidget {
   final VoidCallback onSettingsPressed;
   final VoidCallback onQuizGeneratorPressed;
   final VoidCallback onFlashCardPressed;
+  final VoidCallback onExplainerPressed;
   final VoidCallback onSummarizerPressed;
   final UserProfile userProfile;
   final List<ChatHistoryItem> fetchedChatHistory;
@@ -1057,6 +1061,7 @@ class _Sidebar extends StatelessWidget {
     required this.onSettingsPressed,
     required this.onQuizGeneratorPressed,
     required this.onFlashCardPressed,
+    required this.onExplainerPressed,
     required this.onSummarizerPressed,
     required this.userProfile,
     required this.fetchedChatHistory,
@@ -1112,9 +1117,10 @@ class _Sidebar extends StatelessWidget {
                 padding: EdgeInsets.symmetric(vertical: 0,horizontal: 0),
                 children: [
                   _SidebarButton(icon: Icons.add,text: 'New Chat',onPressed: onStartNewChat,iconColor: theme.colorScheme.onSecondary,),
-                  _SidebarButton(icon: Icons.file_present, text: 'Summarizer', onPressed: onSummarizerPressed, iconColor: Color.fromRGBO(170, 86, 212, 1)),
-                  _SidebarButton(icon: Icons.quiz, text: 'Quiz Generator', onPressed: onQuizGeneratorPressed, iconColor: Color.fromARGB(255, 193, 110, 68)),
+                  _SidebarButton(icon: Icons.file_present, text: 'Summarizer', onPressed: onSummarizerPressed, iconColor: Color.fromRGBO(170, 49, 231, 1)),
+                  _SidebarButton(icon: Icons.quiz, text: 'Quiz Generator', onPressed: onQuizGeneratorPressed, iconColor: Color.fromARGB(255, 204, 90, 32)),
                   _SidebarButton(icon: Icons.file_copy, text: 'Flash Card', onPressed: onFlashCardPressed, iconColor: Color(0xFF3B82F6)),
+                  _SidebarButton(icon: Icons.video_collection_outlined, text: 'Explainer', onPressed: onExplainerPressed, iconColor: Color.fromARGB(255, 53, 216, 61)),
                   const SizedBox(height: 6),
                   Padding(
                     padding: const EdgeInsets.symmetric(horizontal: 10.0),

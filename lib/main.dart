@@ -10,9 +10,10 @@ import 'package:shiksha_gpt/screens/settings_screen.dart';
 import 'package:shiksha_gpt/screens/quiz_generator_screen.dart';
 import 'package:shiksha_gpt/screens/flashcard_screen.dart';
 import 'package:shiksha_gpt/screens/summarizer_screen.dart'; // Import the new summarizer screen
+import 'package:shiksha_gpt/screens/explainer_screen.dart';
 
 // Define the possible screen types
-enum ScreenType { splash, login, chat, settings, quizGenerator, flashcard, summarizer }
+enum ScreenType { splash, login, chat, settings, quizGenerator, flashcard, summarizer,explainer }
 
 enum ThemeType { light, dark }
 
@@ -316,6 +317,17 @@ class _MyAppState extends State<MyApp> {
             accessToken: _accessToken!,
             userProfile: _userProfile!,
             //setCurrentWidget: _setCurrentContentWidget, // Pass the dynamic navigation function
+          );
+        } else {
+          return const SizedBox.shrink();
+        }
+        case ScreenType.explainer:
+        if (_accessToken != null && _userProfile != null) {
+          return ExplainerScreen(
+            onBack: () => setState(() => _currentScreen = ScreenType.chat),
+            accessToken: _accessToken!,
+            userProfile: _userProfile!,
+            
           );
         } else {
           return const SizedBox.shrink();
